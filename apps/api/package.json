@@ -16,7 +16,7 @@
     "@nestjs/common": "^11.0.12",
     "@nestjs/core": "^11.0.12",
     "@nestjs/platform-express": "^11.0.12",
-    "@nestjs/swagger": "^11.1.0",
+    "@nestjs/swagger": "^12.1.2",
     "@prisma/client": "^6.6.0",
     "@valuos/shared-types": "workspace:*",
     "@valuos/valuation-rules": "workspace:*",
