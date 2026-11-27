@@ -1,0 +1,521 @@
+// ============================================================================
+// VALUOS-VN PRISMA SCHEMA — 100% vnsg_ PREFIX ENFORCEMENT (20 CORE TABLES)
+// Database: Supabase PostgreSQL 16 + PostGIS + pgvector + RLS
+// ============================================================================
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [postgis, vector]
+}
+
+// 1. vnsg_tenants — Doanh nghiệp thẩm định giá / Khách hàng Multi-tenant
+model VnsgTenant {
+  id                    String   @id @default(uuid()) @db.Uuid
+  code                  String   @unique @db.VarChar(64)
+  legalName             String   @map("legal_name") @db.VarChar(255)
+  taxCode               String   @unique @map("tax_code") @db.VarChar(32)
+  mofCertificateNo      String?  @map("mof_certificate_no") @db.VarChar(100)
+  planTier              String   @default("TRIAL") @map("plan_tier") @db.VarChar(32)
+  trialCreditsRemaining Int      @default(10) @map("trial_credits_remaining")
+  certificateSequence   Int      @default(0) @map("certificate_sequence")
+  isActive              Boolean  @default(true) @map("is_active")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  users                 VnsgUser[]
+  appraiserLicenses     VnsgAppraiserLicense[]
+  conflictEntities      VnsgConflictEntity[]
+  valuationCases        VnsgValuationCase[]
+  assetProfiles         VnsgAssetProfile[]
+  checklistTemplates    VnsgChecklistTemplate[]
+  checklistItems        VnsgCaseChecklistItem[]
+  fieldInspections      VnsgFieldInspection[]
+  comparableAssets      VnsgComparableAsset[]
+  calculationSheets     VnsgCalculationSheet[]
+  approvalLogs          VnsgApprovalLog[]
+  certificates          VnsgCertificate[]
+  auditHashChains       VnsgAuditHashChain[]
+  securityEvents        VnsgSecurityEvent[]
+  keyVersions           VnsgKeyVersion[]
+  knowledgeChunks       VnsgKnowledgeChunk[]
+
+  @@index([isActive, planTier], map: "vnsg_tenants_active_plan_idx")
+  @@map("vnsg_tenants")
+}
+
+// 2. vnsg_users — Người dùng theo 6 vai trò RBAC + SUPER_ADMIN
+model VnsgUser {
+  id                     String    @id @default(uuid()) @db.Uuid
+  tenantId               String    @map("tenant_id") @db.Uuid
+  email                  String    @db.VarChar(255)
+  fullName               String    @map("full_name") @db.VarChar(200)
+  role                   String    @db.VarChar(40)
+  passwordHash           String    @map("password_hash") @db.Text
+  mfaSecretEncrypted     String?   @map("mfa_secret_encrypted") @db.Text
+  mfaEnabled             Boolean   @default(false) @map("mfa_enabled")
+  refreshTokenFamilyHash String?   @map("refresh_token_family_hash") @db.VarChar(128)
+  isActive               Boolean   @default(true) @map("is_active")
+  lastLoginAt            DateTime? @map("last_login_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  tenant            VnsgTenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  appraiserLicenses VnsgAppraiserLicense[]
+  createdCases      VnsgValuationCase[]    @relation("vnsg_case_creator")
+  assignedCases     VnsgValuationCase[]    @relation("vnsg_case_assignee")
+  approvalLogs      VnsgApprovalLog[]
+
+  @@unique([tenantId, email], map: "vnsg_users_tenant_email_uq")
+  @@index([tenantId, role, isActive], map: "vnsg_users_tenant_role_idx")
+  @@map("vnsg_users")
+}
+
+// 3. vnsg_appraiser_licenses — Thẻ Thẩm định viên hành nghề theo Nghị định 78/2024/NĐ-CP
+model VnsgAppraiserLicense {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  licenseNumber       String   @map("license_number") @db.VarChar(64)
+  mofRegistrationYear Int      @map("mof_registration_year")
+  issuedDate          DateTime @map("issued_date") @db.Date
+  validFrom           DateTime @map("valid_from") @db.Date
+  validTo             DateTime @map("valid_to") @db.Date
+  status              String   @default("ACTIVE") @db.VarChar(24)
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  tenant       VnsgTenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user         VnsgUser          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  certificates VnsgCertificate[]
+
+  @@unique([tenantId, licenseNumber], map: "vnsg_appraiser_licenses_tenant_num_uq")
+  @@index([tenantId, status, validTo], map: "vnsg_appraiser_licenses_validity_idx")
+  @@map("vnsg_appraiser_licenses")
+}
+
+// 4. vnsg_conflict_entities — Danh sách đối tượng xung đột lợi ích theo Luật Giá 16/2023/QH15
+model VnsgConflictEntity {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  entityName          String   @map("entity_name") @db.VarChar(255)
+  identifierType      String   @map("identifier_type") @db.VarChar(24)
+  identifierHash      String   @map("identifier_hash") @db.VarChar(64)
+  identifierEncrypted String   @map("identifier_encrypted") @db.Text
+  conflictCategory    String   @map("conflict_category") @db.VarChar(64)
+  legalReason         String   @map("legal_reason") @db.Text
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  tenant VnsgTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, identifierHash, isActive], map: "vnsg_conflict_entities_lookup_idx")
+  @@map("vnsg_conflict_entities")
+}
+
+// 5. vnsg_valuation_cases — Hồ sơ thẩm định giá lõi (State Machine 7 giai đoạn)
+model VnsgValuationCase {
+  id                       String    @id @default(uuid()) @db.Uuid
+  tenantId                 String    @map("tenant_id") @db.Uuid
+  caseCode                 String    @map("case_code") @db.VarChar(64)
+  assetClass               String    @map("asset_class") @db.VarChar(32)
+  assetName                String    @map("asset_name") @db.VarChar(255)
+  valuationPurpose         String    @map("valuation_purpose") @db.VarChar(200)
+  valuationDate            DateTime  @map("valuation_date")
+  currentStage             String    @default("STAGE_1_INTAKE_CONTRACT") @map("current_stage") @db.VarChar(40)
+  slaDeadlineAt            DateTime  @map("sla_deadline_at")
+  clientName               String    @map("client_name") @db.VarChar(200)
+  clientIdentifierEnc      String    @map("client_identifier_enc") @db.Text
+  conflictCheckPassed      Boolean   @default(false) @map("conflict_check_passed")
+  conflictCheckedAt        DateTime? @map("conflict_checked_at")
+  createdByUserId          String    @map("created_by_user_id") @db.Uuid
+  assignedAppraiserId      String?   @map("assigned_appraiser_id") @db.Uuid
+  finalConcludedValueVnd   Decimal?  @map("final_concluded_value_vnd") @db.Decimal(20, 4)
+  completedAt              DateTime? @map("completed_at")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  tenant            VnsgTenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdBy         VnsgUser                @relation("vnsg_case_creator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  assignedAppraiser VnsgUser?               @relation("vnsg_case_assignee", fields: [assignedAppraiserId], references: [id], onDelete: SetNull)
+  assetProfile      VnsgAssetProfile?
+  checklistItems    VnsgCaseChecklistItem[]
+  fieldInspections  VnsgFieldInspection[]
+  comparableAssets  VnsgComparableAsset[]
+  calculationSheets VnsgCalculationSheet[]
+  approvalLogs      VnsgApprovalLog[]
+  certificates      VnsgCertificate[]
+
+  @@unique([tenantId, caseCode], map: "vnsg_valuation_cases_tenant_code_uq")
+  @@index([tenantId, currentStage, slaDeadlineAt], map: "vnsg_valuation_cases_kanban_sla_idx")
+  @@index([tenantId, assetClass], map: "vnsg_valuation_cases_asset_class_idx")
+  @@map("vnsg_valuation_cases")
+}
+
+// 6. vnsg_asset_profiles — Hồ sơ pháp lý & kỹ thuật bóc tách Zero-Reentry (OCR)
+model VnsgAssetProfile {
+  id                  String                                @id @default(uuid()) @db.Uuid
+  tenantId            String                                @map("tenant_id") @db.Uuid
+  caseId              String                                @unique @map("case_id") @db.Uuid
+  assetClass          String                                @map("asset_class") @db.VarChar(32)
+  addressFull         String?                               @map("address_full") @db.VarChar(500)
+  location            Unsupported("geography(Point, 4326)")?
+  extractedFieldsJson Json                                  @default("{}") @map("extracted_fields_json")
+  fieldConfidenceJson Json                                  @default("{}") @map("field_confidence_json")
+  ownerPiiEncrypted   String?                               @map("owner_pii_encrypted") @db.Text
+  createdAt           DateTime                              @default(now()) @map("created_at")
+  updatedAt           DateTime                              @updatedAt @map("updated_at")
+
+  tenant        VnsgTenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  valuationCase VnsgValuationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, assetClass], map: "vnsg_asset_profiles_tenant_class_idx")
+  @@map("vnsg_asset_profiles")
+}
+
+// 7. vnsg_checklist_templates — Cấu hình mẫu Dynamic Checklist 5 nhóm tài sản
+model VnsgChecklistTemplate {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  assetClass          String   @map("asset_class") @db.VarChar(32)
+  itemCode            String   @map("item_code") @db.VarChar(64)
+  itemName            String   @map("item_name") @db.VarChar(300)
+  circularRef         String   @map("circular_ref") @db.VarChar(64)
+  isMandatory         Boolean  @default(true) @map("is_mandatory")
+  allowDirectorWaiver Boolean  @default(false) @map("allow_director_waiver")
+  ocrDocumentType     String?  @map("ocr_document_type") @db.VarChar(64)
+  sortOrder           Int      @default(0) @map("sort_order")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  tenant VnsgTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, assetClass, itemCode], map: "vnsg_checklist_templates_uq")
+  @@map("vnsg_checklist_templates")
+}
+
+// 8. vnsg_case_checklist_items — Hạng mục Checklist gắn với từng hồ sơ (Hard Gate Stage 2)
+model VnsgCaseChecklistItem {
+  id                  String    @id @default(uuid()) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  caseId              String    @map("case_id") @db.Uuid
+  itemCode            String    @map("item_code") @db.VarChar(64)
+  itemName            String    @map("item_name") @db.VarChar(300)
+  isMandatory         Boolean   @default(true) @map("is_mandatory")
+  allowDirectorWaiver Boolean   @default(false) @map("allow_director_waiver")
+  status              String    @default("PENDING") @db.VarChar(32)
+  fileStorageKey      String?   @map("file_storage_key") @db.VarChar(500)
+  fileSha256          String?   @map("file_sha256") @db.VarChar(64)
+  ocrExtractedJson    Json?     @map("ocr_extracted_json")
+  ocrConfidenceScore  Decimal?  @map("ocr_confidence_score") @db.Decimal(5, 4)
+  rejectionReason     String?   @map("rejection_reason") @db.Text
+  waiverReason        String?   @map("waiver_reason") @db.Text
+  waivedByDirectorId  String?   @map("waived_by_director_id") @db.Uuid
+  verifiedAt          DateTime? @map("verified_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  tenant        VnsgTenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  valuationCase VnsgValuationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@unique([caseId, itemCode], map: "vnsg_case_checklist_items_case_code_uq")
+  @@index([tenantId, caseId, status, isMandatory], map: "vnsg_case_checklist_items_gate_idx")
+  @@map("vnsg_case_checklist_items")
+}
+
+// 9. vnsg_field_inspections — Biên bản khảo sát hiện trường Offline PWA (Stage 3)
+model VnsgFieldInspection {
+  id                  String                                @id @default(uuid()) @db.Uuid
+  tenantId            String                                @map("tenant_id") @db.Uuid
+  caseId              String                                @map("case_id") @db.Uuid
+  inspectorUserId     String                                @map("inspector_user_id") @db.Uuid
+  idempotencyKey      String                                @map("idempotency_key") @db.VarChar(128)
+  latitude            Decimal                               @db.Decimal(10, 7)
+  longitude           Decimal                               @db.Decimal(10, 7)
+  location            Unsupported("geography(Point, 4326)")?
+  gpsAccuracyMeters   Decimal                               @map("gps_accuracy_meters") @db.Decimal(10, 2)
+  geoIntegrityWarning Boolean                               @default(false) @map("geo_integrity_warning")
+  guideFullName       String                                @map("guide_full_name") @db.VarChar(200)
+  guideSignatureKey   String                                @map("guide_signature_key") @db.Text
+  photosMetadataJson  Json                                  @map("photos_metadata_json")
+  fieldNotes          String?                               @map("field_notes") @db.Text
+  inspectedAt         DateTime                              @map("inspected_at")
+  syncedAt            DateTime                              @default(now()) @map("synced_at")
+
+  tenant        VnsgTenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  valuationCase VnsgValuationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, idempotencyKey], map: "vnsg_field_inspections_idemp_uq")
+  @@index([tenantId, caseId], map: "vnsg_field_inspections_case_idx")
+  @@map("vnsg_field_inspections")
+}
+
+// 10. vnsg_comparable_assets — Kho Tài sản so sánh GIS PostGIS (TT 31/2024 — Stage 4)
+model VnsgComparableAsset {
+  id                  String                                @id @default(uuid()) @db.Uuid
+  tenantId            String                                @map("tenant_id") @db.Uuid
+  caseId              String?                               @map("case_id") @db.Uuid
+  assetClass          String                                @map("asset_class") @db.VarChar(32)
+  title               String                                @db.VarChar(255)
+  addressText         String                                @map("address_text") @db.VarChar(500)
+  latitude            Decimal                               @db.Decimal(10, 7)
+  longitude           Decimal                               @db.Decimal(10, 7)
+  location            Unsupported("geography(Point, 4326)")?
+  transactionPriceVnd Decimal                               @map("transaction_price_vnd") @db.Decimal(20, 4)
+  areaOrUnit          Decimal                               @map("area_or_unit") @db.Decimal(16, 4)
+  unitPriceVnd        Decimal                               @map("unit_price_vnd") @db.Decimal(20, 4)
+  sourceType          String                                @map("source_type") @db.VarChar(32)
+  evidenceUrl         String?                               @map("evidence_url") @db.VarChar(1000)
+  evidenceStorageKey  String?                               @map("evidence_storage_key") @db.VarChar(500)
+  evidenceSurveyNote  String                                @map("evidence_survey_note") @db.Text
+  evidenceVerified    Boolean                               @default(false) @map("evidence_verified")
+  adjustmentsJson     Json                                  @default("[]") @map("adjustments_json")
+  isOutlier           Boolean                               @default(false) @map("is_outlier")
+  isFlywheelPool      Boolean                               @default(false) @map("is_flywheel_pool")
+  contactVerifiedAt   DateTime                              @map("contact_verified_at")
+  createdAt           DateTime                              @default(now()) @map("created_at")
+
+  tenant        VnsgTenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  valuationCase VnsgValuationCase? @relation(fields: [caseId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, caseId, evidenceVerified], map: "vnsg_comparable_assets_case_ver_idx")
+  @@index([tenantId, assetClass, isFlywheelPool], map: "vnsg_comparable_assets_pool_idx")
+  @@map("vnsg_comparable_assets")
+}
+
+// 11. vnsg_calculation_sheets — Bảng tính No-Excel chuẩn Decimal (Stage 5)
+model VnsgCalculationSheet {
+  id                      String    @id @default(uuid()) @db.Uuid
+  tenantId                String    @map("tenant_id") @db.Uuid
+  caseId                  String    @map("case_id") @db.Uuid
+  versionNo               Int       @default(1) @map("version_no")
+  methodCode              String    @map("method_code") @db.VarChar(40)
+  inputSnapshotJson       Json      @map("input_snapshot_json")
+  outputResultJson        Json      @map("output_result_json")
+  concludedUnitPriceVnd   Decimal?  @map("concluded_unit_price_vnd") @db.Decimal(20, 4)
+  concludedTotalValueVnd  Decimal   @map("concluded_total_value_vnd") @db.Decimal(20, 4)
+  maxGrossAdjustmentRatio Decimal?  @map("max_gross_adjustment_ratio") @db.Decimal(8, 4)
+  maxNetAdjustmentRatio   Decimal?  @map("max_net_adjustment_ratio") @db.Decimal(8, 4)
+  complianceAlertsJson    Json      @default("[]") @map("compliance_alerts_json")
+  overrideJustification   String?   @map("override_justification") @db.Text
+  isLocked                Boolean   @default(false) @map("is_locked")
+  lockedAt                DateTime? @map("locked_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+
+  tenant        VnsgTenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  valuationCase VnsgValuationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@unique([caseId, versionNo], map: "vnsg_calculation_sheets_case_ver_uq")
+  @@index([tenantId, caseId, isLocked], map: "vnsg_calculation_sheets_locked_idx")
+  @@map("vnsg_calculation_sheets")
+}
+
+// 12. vnsg_approval_logs — Lịch sử 3-Tier QA, Return Loop & Chuyển trạng thái
+model VnsgApprovalLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  caseId       String   @map("case_id") @db.Uuid
+  actorUserId  String   @map("actor_user_id") @db.Uuid
+  actorRole    String   @map("actor_role") @db.VarChar(40)
+  qaTier       String   @map("qa_tier") @db.VarChar(32)
+  action       String   @db.VarChar(40)
+  fromStage    String   @map("from_stage") @db.VarChar(40)
+  toStage      String   @map("to_stage") @db.VarChar(40)
+  findingsJson Json     @default("[]") @map("findings_json")
+  comments     String?  @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  tenant        VnsgTenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  valuationCase VnsgValuationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  actor         VnsgUser          @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, caseId, createdAt], map: "vnsg_approval_logs_case_time_idx")
+  @@map("vnsg_approval_logs")
+}
+
+// 13. vnsg_certificates — Chứng thư Thẩm định giá, QR Ed25519 & Lưu trữ WORM 10 năm
+model VnsgCertificate {
+  id                     String    @id @default(uuid()) @db.Uuid
+  tenantId               String    @map("tenant_id") @db.Uuid
+  caseId                 String    @map("case_id") @db.Uuid
+  appraiserLicenseId     String    @map("appraiser_license_id") @db.Uuid
+  certificateNumber      String    @unique @map("certificate_number") @db.VarChar(64)
+  verificationCode       String    @unique @map("verification_code") @db.VarChar(64)
+  qrEd25519Signature     String    @map("qr_ed25519_signature") @db.Text
+  valuationDate          DateTime  @map("valuation_date")
+  issuedAt               DateTime  @default(now()) @map("issued_at")
+  validUntil             DateTime  @map("valid_until")
+  concludedValueVnd      Decimal   @map("concluded_value_vnd") @db.Decimal(20, 4)
+  pdfStorageKey          String    @map("pdf_storage_key") @db.VarChar(500)
+  pdfSha256              String    @map("pdf_sha256") @db.VarChar(64)
+  wormArchiveKey         String?   @map("worm_archive_key") @db.VarChar(500)
+  wormRetentionUntil     DateTime  @map("worm_retention_until")
+  digitalSignatureHash   String    @map("digital_signature_hash") @db.VarChar(512)
+  publicDisplayMasked    Boolean   @default(true) @map("public_display_masked")
+  status                 String    @default("ISSUED") @db.VarChar(24)
+  revokedAt              DateTime? @map("revoked_at")
+  revocationReason       String?   @map("revocation_reason") @db.Text
+
+  tenant           VnsgTenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  valuationCase    VnsgValuationCase    @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  appraiserLicense VnsgAppraiserLicense @relation(fields: [appraiserLicenseId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, issuedAt, status], map: "vnsg_certificates_tt38_report_idx")
+  @@map("vnsg_certificates")
+}
+
+// 14. vnsg_audit_hash_chain — Chuỗi băm bất biến SHA-256 10 năm (SQL Trigger chặn UPDATE/DELETE)
+model VnsgAuditHashChain {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  sequenceNo  BigInt   @map("sequence_no")
+  entityType  String   @map("entity_type") @db.VarChar(64)
+  entityId    String   @map("entity_id") @db.VarChar(128)
+  action      String   @db.VarChar(64)
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  payloadJson Json     @map("payload_json")
+  prevHash    String   @map("prev_hash") @db.VarChar(64)
+  recordHash  String   @map("record_hash") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  tenant VnsgTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, sequenceNo], map: "vnsg_audit_hash_chain_seq_uq")
+  @@index([tenantId, entityType, entityId], map: "vnsg_audit_hash_chain_entity_idx")
+  @@map("vnsg_audit_hash_chain")
+}
+
+// 15. vnsg_security_rules — Bộ luật Adaptive Security Rule Engine (Hot-Reload Redis Pub/Sub)
+model VnsgSecurityRule {
+  id          String   @id @default(uuid()) @db.Uuid
+  ruleCode    String   @unique @map("rule_code") @db.VarChar(64)
+  category    String   @db.VarChar(40)
+  severity    String   @db.VarChar(16)
+  action      String   @db.VarChar(24)
+  patternType String   @map("pattern_type") @db.VarChar(24)
+  ruleConfig  Json     @map("rule_config")
+  versionNo   Int      @default(1) @map("version_no")
+  isEnabled   Boolean  @default(true) @map("is_enabled")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([category, isEnabled], map: "vnsg_security_rules_cat_enabled_idx")
+  @@map("vnsg_security_rules")
+}
+
+// 16. vnsg_security_events — Nhật ký sự kiện bảo mật & vi phạm pháp lý (VNSG-Shield Core)
+model VnsgSecurityEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String?  @map("tenant_id") @db.Uuid
+  eventType   String   @map("event_type") @db.VarChar(64)
+  severity    String   @db.VarChar(16)
+  ruleCode    String?  @map("rule_code") @db.VarChar(64)
+  riskScore   Int      @default(0) @map("risk_score")
+  sourceIp    String?  @map("source_ip") @db.VarChar(64)
+  userAgent   String?  @map("user_agent") @db.VarChar(500)
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  detailsJson Json     @default("{}") @map("details_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  tenant VnsgTenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([eventType, severity, createdAt], map: "vnsg_security_events_alert_idx")
+  @@map("vnsg_security_events")
+}
+
+// 17. vnsg_key_versions — Quản lý phiên bản xoay vòng khóa HKDF/AES-256-GCM
+model VnsgKeyVersion {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  keyVersion  Int       @map("key_version")
+  algorithm   String    @default("AES-256-GCM-HKDF-SHA256") @db.VarChar(64)
+  keyDigest   String    @map("key_digest") @db.VarChar(64)
+  status      String    @default("ACTIVE") @db.VarChar(24)
+  rotatedAt   DateTime? @map("rotated_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  tenant VnsgTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, keyVersion], map: "vnsg_key_versions_tenant_ver_uq")
+  @@map("vnsg_key_versions")
+}
+
+// 18. vnsg_leads — Phễu khách hàng tiềm năng B2B SaaS & B2B2C (Agent 3)
+model VnsgLead {
+  id                     String   @id @default(uuid()) @db.Uuid
+  leadSegment            String   @map("lead_segment") @db.VarChar(32)
+  leadTier               String   @map("lead_tier") @db.VarChar(16)
+  leadScore              Int      @map("lead_score")
+  fullName               String   @map("full_name") @db.VarChar(150)
+  phoneZalo              String   @map("phone_zalo") @db.VarChar(32)
+  email                  String   @db.VarChar(255)
+  companyName            String?  @map("company_name") @db.VarChar(200)
+  taxCode                String?  @map("tax_code") @db.VarChar(32)
+  roleTitle              String?  @map("role_title") @db.VarChar(120)
+  monthlyCaseVolume      Int?     @map("monthly_case_volume")
+  licensedAppraiserCount Int?     @map("licensed_appraiser_count")
+  bankIntegrationNeeded  Boolean  @default(false) @map("bank_integration_needed")
+  recommendedPackage     String   @map("recommended_package") @db.VarChar(32)
+  scoringReasonsJson     Json     @default("[]") @map("scoring_reasons_json")
+  sourceUrl              String?  @map("source_url") @db.VarChar(500)
+  utmCampaign            String?  @map("utm_campaign") @db.VarChar(120)
+  handoverStatus         String   @default("NEW") @map("handover_status") @db.VarChar(32)
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@index([leadTier, handoverStatus, createdAt], map: "vnsg_leads_tier_status_idx")
+  @@map("vnsg_leads")
+}
+
+// 19. vnsg_knowledge_chunks — Kho tri thức Hybrid RAG trên Supabase pgvector
+model VnsgKnowledgeChunk {
+  id            String                       @id @default(uuid()) @db.Uuid
+  tenantId      String?                      @map("tenant_id") @db.Uuid
+  namespace     String                       @db.VarChar(40)
+  accessScope   String                       @default("PUBLIC") @map("access_scope") @db.VarChar(24)
+  docId         String                       @map("doc_id") @db.VarChar(128)
+  legalCode     String?                      @map("legal_code") @db.VarChar(64)
+  articleRef    String?                      @map("article_ref") @db.VarChar(128)
+  content       String                       @db.Text
+  embedding     Unsupported("vector(1536)")?
+  metadataJson  Json                         @default("{}") @map("metadata_json")
+  status        String                       @default("active") @db.VarChar(24)
+  contentSha256 String                       @map("content_sha256") @db.VarChar(64)
+  createdAt     DateTime                     @default(now()) @map("created_at")
+
+  tenant VnsgTenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([namespace, accessScope, status], map: "vnsg_knowledge_chunks_filter_idx")
+  @@index([legalCode], map: "vnsg_knowledge_chunks_legal_code_idx")
+  @@map("vnsg_knowledge_chunks")
+}
+
+// 20. vnsg_seo_pages — CMS SEO động chuẩn E-E-A-T & Dynamic Sitemap (Agent 4)
+model VnsgSeoPage {
+  id                String    @id @default(uuid()) @db.Uuid
+  slug              String    @unique @db.VarChar(255)
+  silo              String    @db.VarChar(40)
+  title             String    @db.VarChar(255)
+  metaDescription   String    @map("meta_description") @db.VarChar(320)
+  canonicalPath     String    @map("canonical_path") @db.VarChar(255)
+  bodyMarkdown      String    @map("body_markdown") @db.Text
+  legalCode         String?   @map("legal_code") @db.VarChar(64)
+  authorName        String    @map("author_name") @db.VarChar(150)
+  authorLicenseNo   String?   @map("author_license_no") @db.VarChar(64)
+  faqJson           Json      @default("[]") @map("faq_json")
+  revisionLogJson   Json      @default("[]") @map("revision_log_json")
+  isIndexable       Boolean   @default(true) @map("is_indexable")
+  sitemapPriority   Decimal   @default(0.8) @map("sitemap_priority") @db.Decimal(3, 2)
+  status            String    @default("PUBLISHED") @db.VarChar(32)
+  publishedAt       DateTime? @map("published_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([silo, status, isIndexable], map: "vnsg_seo_pages_sitemap_idx")
+  @@map("vnsg_seo_pages")
+}

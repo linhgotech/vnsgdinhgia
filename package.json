@@ -1,0 +1,25 @@
+{
+  "name": "valuos-vn-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.10.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "prisma:validate": "pnpm --filter @valuos/api prisma:validate",
+    "prisma:generate": "pnpm --filter @valuos/api prisma:generate",
+    "prefix:check": "node scripts/check-vnsg-prefix.mjs"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.3",
+    "typescript": "^5.8.3",
+    "@types/node": "^22.15.3"
+  }
+}

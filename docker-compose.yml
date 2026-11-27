@@ -1,0 +1,101 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: vnsg_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_password
+      POSTGRES_DB: valuos_vnsg
+    ports:
+      - "5432:5432"
+    volumes:
+      - vnsg_pg_data:/var/lib/postgresql/data
+      - ./apps/api/prisma/migrations/0001_vnsg_extensions_rls_triggers.sql:/docker-entrypoint-initdb.d/99_vnsg_rls.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d valuos_vnsg"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: vnsg_redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  ai-worker:
+    build:
+      context: ./apps/ai-worker
+      dockerfile: Dockerfile
+    container_name: vnsg_ai_worker
+    environment:
+      NODE_ENV: development
+      AI_WORKER_INTERNAL_TOKEN: ${AI_WORKER_INTERNAL_TOKEN:-local-dev-ai-worker-token-only}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: vnsg_api
+    environment:
+      NODE_ENV: development
+      PORT: "4000"
+      DATABASE_URL: postgresql://postgres:postgres_dev_password@postgres:5432/valuos_vnsg?schema=public
+      DIRECT_URL: postgresql://postgres:postgres_dev_password@postgres:5432/valuos_vnsg?schema=public
+      REDIS_URL: redis://redis:6379
+      AI_WORKER_URL: http://ai-worker:8000
+      AI_WORKER_INTERNAL_TOKEN: ${AI_WORKER_INTERNAL_TOKEN:-local-dev-ai-worker-token-only}
+      VNSG_MASTER_KEK_HEX: ${VNSG_MASTER_KEK_HEX:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      VNSG_JWT_SECRET: ${VNSG_JWT_SECRET:-local-dev-jwt-secret-valuos-vn-must-be-overridden-in-production}
+      VNSG_JWT_REFRESH_SECRET: ${VNSG_JWT_REFRESH_SECRET:-local-dev-refresh-secret-valuos-vn-must-be-overridden-in-prod}
+      CORS_ORIGINS: http://localhost,http://localhost:3000
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-worker:
+        condition: service_started
+
+  web:
+    image: node:22-alpine
+    container_name: vnsg_web
+    working_dir: /app
+    command: ["sh", "-c", "corepack enable && pnpm --filter @valuos/web dev"]
+    volumes:
+      - .:/app
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost/api/v1
+      NEXT_PUBLIC_SITE_URL: http://localhost
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: vnsg_nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - web
+      - api
+
+volumes:
+  vnsg_pg_data:

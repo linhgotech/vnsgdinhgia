@@ -1,0 +1,184 @@
+openapi: 3.1.0
+info:
+  title: VALUOS-VN Legal Valuation Operating System API
+  version: 1.0.0
+  description: >
+    RESTful API Contract chuẩn hóa cho hệ thống VALUOS-VN (Luật Giá 16/2023/QH15, NĐ 78/2024/NĐ-CP, TT 30-42/2024/TT-BTC).
+    Mọi response tuân thủ Unified Envelope { success, data, error, meta }.
+servers:
+  - url: https://api.valuos.vn/api/v1
+    description: Production (Render)
+  - url: http://localhost:4000/api/v1
+    description: Local Development
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    VnsgApiEnvelope:
+      type: object
+      required: [success, data, error, meta]
+      properties:
+        success: { type: boolean }
+        data: {}
+        error:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string }
+            message: { type: string }
+            legalRef: { type: string }
+        meta:
+          type: object
+          properties:
+            requestId: { type: string }
+            timestamp: { type: string, format: date-time }
+paths:
+  /health:
+    get:
+      summary: Health Check cho Render & Observability
+      responses:
+        "200": { description: Service healthy }
+  /auth/login:
+    post:
+      summary: Đăng nhập bằng Argon2id + kiểm tra TOTP MFA (bắt buộc cho LICENSED_APPRAISER & DIRECTOR)
+      responses:
+        "200": { description: Trả Access Token JWT + HttpOnly Refresh Cookie }
+        "401": { description: Sai thông tin hoặc thiếu mã MFA }
+  /auth/refresh:
+    post:
+      summary: Xoay vòng Refresh Token (Refresh Rotation phát hiện reuse)
+      responses:
+        "200": { description: Cấp cặp token mới }
+        "401": { description: Token hết hạn hoặc phát hiện tái sử dụng }
+  /cases:
+    get:
+      summary: Danh sách hồ sơ thẩm định giá theo Tenant (RLS) hỗ trợ Kanban & SLA Heatmap
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Danh sách hồ sơ kèm trạng thái SLA }
+    post:
+      summary: Tạo hồ sơ Stage 1 kèm Conflict-of-Interest Check & tự sinh Dynamic Checklist
+      security: [{ BearerAuth: [] }]
+      responses:
+        "201": { description: Khởi tạo thành công }
+        "409": { description: CONFLICT_OF_INTEREST_BLOCKED theo Luật Giá 16/2023 }
+  /cases/{id}:
+    get:
+      summary: Chi tiết hồ sơ Split-Screen (Checklist, Asset Profile, Survey, Comparables, Calculation, Approvals)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Chi tiết hồ sơ }
+  /cases/{id}/transition:
+    post:
+      summary: Chuyển giai đoạn State Machine 7 bước có cưỡng chế Hard Gates & SoD
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Chuyển trạng thái thành công & ghi Audit Chain }
+        "403": { description: Vi phạm SoD / Thẻ TĐV hết hạn / Thiếu quyền RBAC }
+        "422": { description: Chặn Hard Gate (Thiếu Checklist bắt buộc / Thiếu Survey / <3 TSSS) }
+  /checklists/{itemId}:
+    patch:
+      summary: Cập nhật trạng thái khe Checklist (SUBMITTED, VERIFIED, REJECTED, WAIVED_BY_DIRECTOR)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Cập nhật thành công }
+        "403": { description: NON_WAIVABLE_STATUTORY_DOCUMENT hoặc thiếu MFA Giám đốc }
+  /cases/{id}/field-inspections:
+    post:
+      summary: Đồng bộ Biên bản khảo sát hiện trường Offline PWA (Idempotent)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Lưu tọa độ PostGIS, ảnh Watermark & chữ ký thành công }
+  /comparables/nearby:
+    get:
+      summary: Tìm Tài sản so sánh (TSSS) trong bán kính bằng PostGIS ST_DWithin
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number }
+        - name: lng
+          in: query
+          required: true
+          schema: { type: number }
+        - name: radiusMeters
+          in: query
+          required: false
+          schema: { type: number, default: 3000 }
+      responses:
+        "200": { description: Danh sách TSSS lân cận trong Tenant }
+  /comparables:
+    post:
+      summary: Thêm TSSS cho hồ sơ (bắt buộc bằng chứng nguồn tin TT 31/2024)
+      security: [{ BearerAuth: [] }]
+      responses:
+        "201": { description: Lưu TSSS thành công }
+        "422": { description: Thiếu bằng chứng kiểm chứng nguồn tin TT 31/2024 }
+  /certificates/issue:
+    post:
+      summary: Phát hành Chứng thư tuần tự, kiểm tra Thẻ TĐV NĐ 78/2024, khóa hạn <= 6 tháng, ký QR Ed25519 & WORM 10 năm
+      security: [{ BearerAuth: [] }]
+      responses:
+        "201": { description: Chứng thư đã phát hành & neo Audit Chain }
+        "403": { description: APPRAISER_LICENSE_INVALID_ND78 hoặc SOD_VIOLATION }
+        "422": { description: CERTIFICATE_VALIDITY_EXCEEDS_6_MONTHS }
+  /public/verify/{code}:
+    get:
+      summary: Cổng tra cứu Chứng thư QR công khai xác thực chữ ký Ed25519
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+        - name: sig
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Trạng thái VALID / EXPIRED / REVOKED / INVALID_OR_TAMPERED }
+  /public/leads:
+    post:
+      summary: Tiếp nhận Lead từ Public/AI Widget, tính điểm Lead Scoring & kích hoạt Smart Handover
+      responses:
+        "201": { description: Lưu vào vnsg_leads kèm hạng HOT/WARM/COLD }
+  /public/chat:
+    post:
+      summary: AI Sales RAG Chat 24/7 có lớp chắn Prompt Injection Firewall
+      responses:
+        "200": { description: Câu trả lời chuẩn pháp lý kèm trích dẫn }
+        "403": { description: PROMPT_INJECTION_BLOCKED }
+  /public/seo/sitemap:
+    get:
+      summary: Cung cấp danh sách URL xuất bản động từ vnsg_seo_pages cho Next.js sitemap.ts
+      responses:
+        "200": { description: Mảng SEO entries }
+  /shield/rules/reload:
+    post:
+      summary: Kích hoạt hot-reload bộ luật bảo mật vnsg_security_rules qua Redis Pub/Sub
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Đã nạp luật mới toàn cụm }

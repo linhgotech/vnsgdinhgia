@@ -1,0 +1,125 @@
+# ==============================================================================
+# VALUOS-VN Render Blueprint Infrastructure-as-Code (Production Hardened)
+# Zero Public Exposure cho valuos-ai-worker (pserv) & valuos-redis (ipAllowList: [])
+# ==============================================================================
+services:
+  - type: web
+    name: valuos-api
+    runtime: docker
+    region: singapore
+    plan: standard
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    # Khuyến nghị bật Auto-Deploy kết hợp GitHub Security Gate (chỉ deploy khi CI xanh 100%)
+    autoDeploy: false
+    healthCheckPath: /api/v1/health
+    scaling:
+      minInstances: 1
+      maxInstances: 4
+      targetMemoryPercent: 75
+      targetCPUPercent: 70
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: REQUEST_BODY_LIMIT
+        value: "2mb"
+      - key: REQUEST_TIMEOUT_MS
+        value: "30000"
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: valuos-redis
+          property: connectionString
+      - key: AI_WORKER_HOSTPORT
+        fromService:
+          type: pserv
+          name: valuos-ai-worker
+          property: hostport
+      - fromGroup: valuos-shared-secrets
+      - fromGroup: valuos-api-secrets
+
+  - type: pserv
+    name: valuos-ai-worker
+    runtime: docker
+    region: singapore
+    plan: standard
+    dockerfilePath: ./apps/ai-worker/Dockerfile
+    dockerContext: ./apps/ai-worker
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: WORKER_PORT
+        value: "8000"
+      - fromGroup: valuos-shared-secrets
+      - fromGroup: valuos-worker-secrets
+
+  - type: redis
+    name: valuos-redis
+    region: singapore
+    plan: starter
+    maxmemoryPolicy: allkeys-lru
+    # Rỗng tuyệt đối = CHỈ cho phép kết nối từ Render Private Network (Zero Public Exposure)
+    ipAllowList: []
+
+envVarGroups:
+  - name: valuos-shared-secrets
+    envVars:
+      - key: INTERNAL_SERVICE_HMAC_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_LEGAL_DOCS_BUCKET
+        value: vnsg-legal-docs
+      - key: SUPABASE_FIELD_PHOTOS_BUCKET
+        value: vnsg-field-photos
+      - key: SUPABASE_WORM_BUCKET
+        value: vnsg-issued-certificates-worm
+      - key: SENTRY_DSN
+        sync: false
+      - key: ALERT_WEBHOOK_URL
+        sync: false
+
+  - name: valuos-api-secrets
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://valuos.vn,https://www.valuos.vn
+      - key: NEXT_PUBLIC_SITE_URL
+        value: https://valuos.vn
+      - key: VNSG_MASTER_KEK_V1
+        sync: false
+      - key: VNSG_ACTIVE_KEY_VERSION
+        value: "1"
+      - key: JWT_PRIVATE_KEY
+        sync: false
+      - key: JWT_PUBLIC_KEY
+        sync: false
+      - key: VNSG_JWT_SECRET
+        sync: false
+      - key: VNSG_JWT_REFRESH_SECRET
+        sync: false
+      - key: QR_SIGNING_PRIVATE_KEY
+        sync: false
+      - key: QR_SIGNING_PUBLIC_KEY
+        sync: false
+      - key: WEBHOOK_SIGNING_SECRET
+        sync: false
+
+  - name: valuos-worker-secrets
+    envVars:
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_API_KEY
+        sync: false
+      - key: OCR_ENGINE_MODE
+        value: hybrid

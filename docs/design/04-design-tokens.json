@@ -1,0 +1,60 @@
+{
+  "theme": "valuos-vn-light-wcag-aa",
+  "version": "1.0.0",
+  "colors": {
+    "bg_canvas": "#F8FAFC",
+    "bg_surface": "#FFFFFF",
+    "bg_subtle": "#F1F5F9",
+    "border_default": "#E2E8F0",
+    "border_strong": "#CBD5E1",
+    "text_primary": "#0F172A",
+    "text_secondary": "#334155",
+    "text_muted": "#475569",
+    "brand_primary": "#0F4C81",
+    "brand_primary_hover": "#0B3A63",
+    "brand_accent": "#0284C7",
+    "sla_ok_bg": "#DCFCE7",
+    "sla_ok_text": "#166534",
+    "sla_ok_border": "#86EFAC",
+    "sla_warn_bg": "#FEF3C7",
+    "sla_warn_text": "#92400E",
+    "sla_warn_border": "#FCD34D",
+    "sla_breach_bg": "#FEE2E2",
+    "sla_breach_text": "#991B1B",
+    "sla_breach_border": "#FCA5A5",
+    "legal_lock_bg": "#FFF1F2",
+    "legal_lock_text": "#9F1239",
+    "ocr_review_bg": "#FFEDD5",
+    "ocr_review_text": "#9A3412",
+    "shield_badge_bg": "#EFF6FF",
+    "shield_badge_text": "#1E40AF"
+  },
+  "typography": {
+    "font_sans": "'Be Vietnam Pro', 'Inter', system-ui, -apple-system, sans-serif",
+    "font_mono": "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
+    "scale": {
+      "xs": "0.75rem",
+      "sm": "0.875rem",
+      "base": "1rem",
+      "lg": "1.125rem",
+      "xl": "1.25rem",
+      "2xl": "1.5rem",
+      "3xl": "1.875rem"
+    }
+  },
+  "radii": {
+    "sm": "6px",
+    "md": "10px",
+    "lg": "14px",
+    "full": "9999px"
+  },
+  "spacing": {
+    "unit": "4px",
+    "header_height": "64px",
+    "sidebar_width": "260px"
+  },
+  "shadows": {
+    "card": "0 1px 3px 0 rgba(15, 23, 42, 0.08), 0 1px 2px -1px rgba(15, 23, 42, 0.06)",
+    "floating": "0 12px 32px -4px rgba(15, 23, 42, 0.14)"
+  }
+}

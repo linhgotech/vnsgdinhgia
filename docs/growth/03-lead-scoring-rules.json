@@ -1,0 +1,37 @@
+{
+  "version": "1.0.0",
+  "max_score": 100,
+  "tiers": {
+    "HOT": { "min_score": 75, "max_score": 100, "sla_minutes": 5, "handover_mode": "IMMEDIATE_AE_WEBHOOK" },
+    "WARM": { "min_score": 40, "max_score": 74, "sla_minutes": 120, "handover_mode": "NURTURE_AND_FOLLOWUP" },
+    "COLD": { "min_score": 0, "max_score": 39, "sla_minutes": 1440, "handover_mode": "AUTOMATED_DRIP_ONLY" }
+  },
+  "firmographic_cap": 50,
+  "behavioral_cap": 50,
+  "weights": {
+    "segment_bank": 30,
+    "segment_appraisal_firm_verified_tax": 20,
+    "segment_asset_owner": 10,
+    "licensed_appraisers_gte_5": 10,
+    "licensed_appraisers_1_to_4": 5,
+    "monthly_cases_gte_100": 15,
+    "monthly_cases_30_to_99": 10,
+    "monthly_cases_lt_30": 5,
+    "decision_maker_role": 10,
+    "bank_integration_needed": 10,
+    "requested_demo_or_enterprise": 25,
+    "trial_pql_cases_gte_2": 25,
+    "deep_content_views_gte_3": 10,
+    "asked_security_or_hsm": 10,
+    "penalty_disposable_email": -30,
+    "penalty_inactive_14d": -15
+  },
+  "disposable_email_domains": [
+    "mailinator.com",
+    "guerrillamail.com",
+    "tempmail.com",
+    "10minutemail.com",
+    "yopmail.com",
+    "trashmail.com"
+  ]
+}

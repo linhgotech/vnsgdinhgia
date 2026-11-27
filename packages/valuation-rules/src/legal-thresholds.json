@@ -1,0 +1,44 @@
+{
+  "version": "2024.1",
+  "statutory_guardrails": {
+    "max_certificate_validity_months": 6,
+    "min_archive_retention_years": 10,
+    "min_verified_comparables_tt31": 3,
+    "stage_1_intake_sla_minutes": 30,
+    "min_field_survey_photos": 3,
+    "max_gps_accuracy_meters": 100,
+    "max_geo_drift_warning_meters": 1000,
+    "ocr_manual_review_confidence_threshold": 0.90,
+    "director_waiver_min_reason_length": 15,
+    "override_justification_min_length": 50
+  },
+  "comparison_thresholds_tt32_tt42": {
+    "max_gross_adjustment_ratio": "0.30",
+    "max_net_adjustment_ratio": "0.15",
+    "max_single_factor_adjustment_ratio": "0.15",
+    "max_indicated_price_spread_ratio": "0.15",
+    "outlier_zscore_threshold": "2.0",
+    "outlier_iqr_multiplier": "1.5"
+  },
+  "sla_thresholds_hours": {
+    "STAGE_1_INTAKE_CONTRACT": 0.5,
+    "STAGE_2_CHECKLIST_OCR": 12,
+    "STAGE_3_FIELD_SURVEY": 24,
+    "STAGE_4_MARKET_COMPDB": 12,
+    "STAGE_5_CALCULATION_AUTODOC": 12,
+    "STAGE_6_QA_SIGNING": 8,
+    "STAGE_7_ARCHIVE_FLYWHEEL": 4
+  },
+  "sla_warning_remaining_ratio": 0.20,
+  "required_tt30_report_sections": [
+    "THONG_TIN_DOANH_NGHIEP_TDG",
+    "THONG_TIN_KHACH_HANG_VA_TAI_SAN",
+    "MUC_DICH_VA_THOI_DIEM_TDG",
+    "CO_SO_PHAP_LY_VA_CHUAN_MUC",
+    "DAC_DIEM_PHAP_LY_KY_THUAT_TAI_SAN",
+    "PHAN_TICH_THI_TRUONG_VA_TSSS",
+    "PHUONG_PHAP_VA_KET_QUA_TINH_TOAN",
+    "THOI_HAN_HIEU_LUC_VA_DIEU_KIEN_LOAI_TRU"
+  ],
+  "mandatory_mfa_roles": ["LICENSED_APPRAISER", "DIRECTOR", "SUPER_ADMIN"]
+}

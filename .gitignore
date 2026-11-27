@@ -1,0 +1,40 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+venv/
+
+# Environment Secrets (KHÓA CHẶT — CHỈ CHO PHÉP .env.example)
+.env
+.env.*
+!.env.example
+
+# Cryptographic Keys, Certificates, HSM & USB Token Artifacts
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+*.der
+*usb-token*
+*hsm-secret*
+*private-key*
+
+# Database Dumps, Backups & Local Sensitive Exports
+*.sql.gz
+*.dump
+*.bak
+*.sqlite
+*.db
+pg_dump_*
+supabase_backup_*

@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@import "../styles/tokens.css";
+
+body {
+  background-color: var(--vnsg-bg-canvas);
+  color: var(--vnsg-text-primary);
+  font-family: var(--vnsg-font-sans);
+  -webkit-font-smoothing: antialiased;
+}

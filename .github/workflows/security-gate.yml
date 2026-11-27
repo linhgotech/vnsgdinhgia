@@ -1,0 +1,93 @@
+name: VALUOS-VN Mandatory Production Security Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 19 * * 0"
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  secret_scan_gitleaks:
+    name: 1. Gitleaks Full History Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  vnsg_prefix_rls_preflight_gate:
+    name: 2. VNSG Prefix, RLS, Zero-Client-Secret & Hardening Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enforce 100% vnsg_ prefix in Prisma schema
+        run: node scripts/check-vnsg-prefix.mjs
+      - name: Run Full Preflight Security Audit (Prefix + RLS + Client Bundle + Render + Vercel)
+        run: node scripts/security/preflight-security-audit.mjs
+
+  sast_semgrep_codeql:
+    name: 3. SAST OWASP Top 10 (Semgrep + CodeQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep OWASP TypeScript & Python Scan
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/owasp-top-ten
+            p/security-audit
+            p/typescript
+            p/python
+      - name: Initialize CodeQL (JavaScript/TypeScript & Python)
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript, python
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+
+  cve_trivy_dependencies_and_docker:
+    name: 4. Trivy CVE Scan (HIGH/CRITICAL Dependencies & Docker Images)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy Filesystem Dependency & Misconfiguration Scan
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,config,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - name: Build API Docker Image for CVE Scan
+        run: docker build -f apps/api/Dockerfile -t valuos-api:sec-scan .
+      - name: Trivy Scan API Docker Image
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: valuos-api:sec-scan
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - name: Build AI Worker Docker Image for CVE Scan
+        run: docker build -f apps/ai-worker/Dockerfile -t valuos-ai-worker:sec-scan ./apps/ai-worker
+      - name: Trivy Scan AI Worker Docker Image
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: valuos-ai-worker:sec-scan
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true

@@ -1,0 +1,36 @@
+name: VNSG-Shield Adaptive Security Rules Auto-Sync
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync_security_rules:
+    name: Sync Latest Threat Signatures into vnsg_security_rules & Hot-Reload
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate Rule Bundle & Trigger Render Hot-Reload
+        env:
+          API_BASE_URL: ${{ secrets.VNSG_PROD_API_URL }}
+          ADMIN_JWT: ${{ secrets.VNSG_SHIELD_SYNC_JWT }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const sql = fs.readFileSync('apps/api/prisma/migrations/0001_vnsg_extensions_rls_triggers.sql', 'utf8');
+            if (!sql.includes('vnsg_security_rules')) process.exit(1);
+            console.log('Verified vnsg_security_rules baseline signatures.');
+          "
+          if [ -n "$API_BASE_URL" ] && [ -n "$ADMIN_JWT" ]; then
+            curl -fsS -X POST "${API_BASE_URL}/api/v1/shield/rules/reload" \
+              -H "Authorization: Bearer ${ADMIN_JWT}" \
+              -H "Content-Type: application/json"
+          else
+            echo "Skipping remote hot-reload (secrets not yet configured)."
+          fi

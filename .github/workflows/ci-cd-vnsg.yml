@@ -1,0 +1,138 @@
+name: VALUOS-VN CI/CD, Security SAST/CVE & Production Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  quality_and_guards:
+    name: Lint, Typecheck, Prisma, vnsg_ Prefix & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Guard 1 — Enforce 100% vnsg_ database prefix
+        run: node scripts/check-vnsg-prefix.mjs
+
+      - name: Guard 2 — Enforce Zero-Stub Production Law
+        run: node scripts/check-zero-stubs.mjs
+
+      - name: Build shared packages & Validate Prisma
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/valuos_vnsg?schema=public
+          DIRECT_URL: postgresql://postgres:postgres@localhost:5432/valuos_vnsg?schema=public
+        run: |
+          pnpm --filter @valuos/shared-types build
+          pnpm --filter @valuos/valuation-rules build
+          pnpm --filter @valuos/vnsg-shield build
+          pnpm --filter @valuos/api prisma:validate
+          pnpm --filter @valuos/api prisma:generate
+
+      - name: Lint, Typecheck & Build Monorepo
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+
+      - name: Run NestJS Hard-Gates, VNSG-Shield & SEO Tests
+        run: pnpm test
+
+  python_worker_tests:
+    name: Python 3.12 Decimal Calc, OCR & Auditor Pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python worker dependencies
+        working-directory: apps/ai-worker
+        run: pip install -r requirements.txt
+      - name: Execute Pytest Decimal & Compliance Suite
+        working-directory: apps/ai-worker
+        run: pytest -v tests/
+
+  security_scanners:
+    name: SAST (CodeQL/Semgrep), Secret Scan (Gitleaks) & CVE (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Semgrep SAST (OWASP TypeScript & Python)
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/owasp-top-ten
+            p/typescript
+            p/python
+
+      - name: Trivy Filesystem Vulnerability Scan (CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
+  deploy_production:
+    name: Zero-Downtime Deploy (Supabase -> Render -> Vercel)
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [quality_and_guards, python_worker_tests, security_scanners]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Apply Prisma & Supabase RLS Migrations
+        if: ${{ secrets.SUPABASE_DIRECT_URL != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.SUPABASE_DIRECT_URL }}
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm --filter @valuos/api exec prisma db push --schema prisma/schema.prisma
+
+      - name: Trigger Render Backend & AI Worker Zero-Downtime Deploy
+        if: ${{ secrets.RENDER_API_DEPLOY_HOOK != '' }}
+        run: |
+          curl -fsS -X POST "${{ secrets.RENDER_API_DEPLOY_HOOK }}"
+          if [ -n "${{ secrets.RENDER_WORKER_DEPLOY_HOOK }}" ]; then
+            curl -fsS -X POST "${{ secrets.RENDER_WORKER_DEPLOY_HOOK }}"
+          fi
+
+      - name: Deploy Frontend to Vercel Production
+        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        run: npx vercel@latest deploy --prod --cwd apps/web --token="${{ secrets.VERCEL_TOKEN }}" --yes

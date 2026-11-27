@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: valuos_api_render
+    metrics_path: /api/v1/health
+    static_configs:
+      - targets: ["api:4000"]
+        labels:
+          service: valuos-api
+          env: production
+
+  - job_name: valuos_ai_worker_render
+    metrics_path: /health
+    static_configs:
+      - targets: ["ai-worker:8000"]
+        labels:
+          service: valuos-ai-worker
+          env: production

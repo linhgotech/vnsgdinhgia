@@ -1,0 +1,32 @@
+# ==============================================================================
+# VALUOS-VN MANDATORY SECURITY CODEOWNERS
+# Mọi thay đổi trên vùng mật mã, CSDL, hạ tầng và CI/CD bắt buộc Principal SecOps duyệt.
+# Lưu ý: Thay @valuos-secops-lead / @valuos-chief-architect bằng GitHub handle/team thật của bạn.
+# ==============================================================================
+
+# 1. Lõi bảo mật & mật mã VNSG-Shield Core
+/packages/vnsg-shield/              @linhgotech @linhgotech
+/apps/api/src/shield/               @linhgotech @linhgotech
+/apps/api/src/security/             @linhgotech @linhgotech
+/apps/api/src/auth/                 @linhgotech @linhgotech
+/apps/ai-worker/app/core/           @linhgotech @linhgotech
+
+# 2. Lược đồ CSDL vnsg_*, Migrations & Supabase RLS / WORM 10 năm
+/apps/api/prisma/                   @linhgotech @linhgotech
+/apps/api/prisma/migrations/        @linhgotech @linhgotech
+/infra/supabase/                    @linhgotech @linhgotech
+
+# 3. Hạ tầng Triển khai Render, Vercel & Edge Middleware
+/render.yaml                        @linhgotech @linhgotech
+/apps/web/vercel.json               @linhgotech @linhgotech
+/apps/web/next.config.ts            @linhgotech @linhgotech
+/apps/web/src/middleware.ts         @linhgotech @linhgotech
+/apps/api/Dockerfile                @linhgotech @linhgotech
+/apps/ai-worker/Dockerfile          @linhgotech @linhgotech
+/docker-compose.yml                 @linhgotech @linhgotech
+
+# 4. CI/CD Workflows, Supply Chain & Audit Scripts
+/.github/workflows/                 @linhgotech @linhgotech
+/.github/CODEOWNERS                 @linhgotech
+/.github/dependabot.yml             @linhgotech
+/scripts/security/                  @linhgotech

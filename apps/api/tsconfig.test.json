@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@valuos/valuation-rules": ["../../packages/valuation-rules/dist/index.d.ts"],
+      "@valuos/shared-types": ["../../packages/shared-types/dist/index.d.ts"],
+      "@valuos/vnsg-shield": ["../../packages/vnsg-shield/dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "../../tests/seo/**/*.ts"]
+}

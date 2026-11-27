@@ -1,0 +1,60 @@
+{
+  "site_origin": "https://valuos.vn",
+  "organization": {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "@id": "https://valuos.vn/#organization",
+    "name": "VALUOS-VN",
+    "alternateName": "Valuation Automation & Legal Unified Operating System Vietnam",
+    "url": "https://valuos.vn",
+    "logo": "https://valuos.vn/logo.png",
+    "areaServed": "VN",
+    "contactPoint": {
+      "@type": "ContactPoint",
+      "contactType": "sales",
+      "email": "enterprise@valuos.vn",
+      "availableLanguage": ["Vietnamese", "English"]
+    }
+  },
+  "software_application": {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": "https://valuos.vn/#software",
+    "name": "VALUOS-VN — Hệ điều hành Thẩm định giá Chuẩn Pháp lý",
+    "applicationCategory": "BusinessApplication",
+    "operatingSystem": "Web, iOS PWA, Android PWA",
+    "inLanguage": "vi-VN",
+    "offers": {
+      "@type": "AggregateOffer",
+      "priceCurrency": "VND",
+      "lowPrice": "0",
+      "highPrice": "18000000",
+      "offerCount": "4"
+    }
+  },
+  "default_faqs": [
+    {
+      "question": "Thời hạn hiệu lực tối đa của Chứng thư thẩm định giá theo Luật Giá 16/2023/QH15 là bao lâu?",
+      "answer": "Tối đa 06 tháng kể từ thời điểm thẩm định giá. Hệ thống VALUOS-VN khóa cứng giới hạn này tại tầng API và Database."
+    },
+    {
+      "question": "Cần tối thiểu bao nhiêu Tài sản so sánh hợp lệ theo Thông tư 31/2024/TT-BTC?",
+      "answer": "Cần tối thiểu 03 Tài sản so sánh có bằng chứng kiểm chứng nguồn tin khách quan (ảnh chụp, URL, tọa độ, phiếu khảo sát) trước khi mở khóa chốt giá."
+    },
+    {
+      "question": "Hồ sơ thẩm định giá phải lưu trữ tối thiểu bao nhiêu năm theo Thông tư 30/2024/TT-BTC?",
+      "answer": "Tối thiểu 10 năm. VALUOS-VN đóng gói toàn bộ hồ sơ, chứng cứ và chuỗi băm SHA-256 trên kho WORM bất biến 10 năm."
+    }
+  ],
+  "disallowed_robot_paths": [
+    "/app/",
+    "/portal/",
+    "/admin/",
+    "/auth/",
+    "/api/",
+    "/dashboard/",
+    "/cases/",
+    "/survey/",
+    "/verify/"
+  ]
+}

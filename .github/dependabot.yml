@@ -1,0 +1,69 @@
+version: 2
+updates:
+  # 1. Quét & tự động mở PR vá CVE hàng tuần cho Monorepo JS/TS (pnpm)
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "02:00"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 10
+    labels:
+      - "security"
+      - "dependencies"
+      - "pnpm"
+    groups:
+      security-patches:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # 2. Quét & vá CVE hàng tuần cho Python FastAPI Worker (apps/ai-worker)
+  - package-ecosystem: "pip"
+    directory: "/apps/ai-worker"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "02:30"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 5
+    labels:
+      - "security"
+      - "dependencies"
+      - "python"
+
+  # 3. Quét & cập nhật base image bảo mật cho Dockerfiles (API & AI Worker)
+  - package-ecosystem: "docker"
+    directory: "/apps/api"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "03:00"
+      timezone: "Asia/Ho_Chi_Minh"
+    labels:
+      - "security"
+      - "docker"
+
+  - package-ecosystem: "docker"
+    directory: "/apps/ai-worker"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "03:00"
+      timezone: "Asia/Ho_Chi_Minh"
+    labels:
+      - "security"
+      - "docker"
+
+  # 4. Quét & cập nhật GitHub Actions (chống tấn công chuỗi cung ứng CI)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "03:30"
+      timezone: "Asia/Ho_Chi_Minh"
+    labels:
+      - "security"
+      - "ci-cd"

@@ -1,0 +1,295 @@
+{
+  "version": "2024.1",
+  "legal_basis": [
+    "Luật Giá 16/2023/QH15",
+    "Nghị định 78/2024/NĐ-CP",
+    "Thông tư 30/2024/TT-BTC",
+    "Thông tư 31/2024/TT-BTC",
+    "Thông tư 32/2024/TT-BTC",
+    "Thông tư 36/2024/TT-BTC",
+    "Thông tư 37/2024/TT-BTC",
+    "Thông tư 38/2024/TT-BTC",
+    "Thông tư 42/2024/TT-BTC"
+  ],
+  "checklist_statuses": [
+    "PENDING",
+    "SUBMITTED",
+    "VERIFIED",
+    "REJECTED",
+    "WAIVED_BY_DIRECTOR"
+  ],
+  "templates": {
+    "REAL_ESTATE": {
+      "asset_class": "REAL_ESTATE",
+      "display_name": "Bất động sản",
+      "circular_ref": "Thông tư 42/2024/TT-BTC",
+      "allowed_methods": ["COMPARISON", "COST", "INCOME", "RESIDUAL"],
+      "ocr_fields": [
+        "certificate_serial_no",
+        "certificate_registry_no",
+        "parcel_number",
+        "map_sheet_number",
+        "land_area_m2",
+        "floor_area_m2",
+        "land_use_purpose",
+        "land_use_term",
+        "address_full"
+      ],
+      "items": [
+        {
+          "code": "RE_MAND_01",
+          "name": "Giấy chứng nhận QSDĐ, QSH nhà ở và tài sản khác gắn liền với đất (Sổ đỏ/Sổ hồng)",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "LAND_USE_CERTIFICATE",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+        },
+        {
+          "code": "RE_MAND_02",
+          "name": "CCCD/CMND chủ sở hữu hoặc Giấy ĐKKD (nếu là tổ chức)",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "IDENTITY_OR_BUSINESS_REG",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+        },
+        {
+          "code": "RE_MAND_03",
+          "name": "Bản vẽ hiện trạng vị trí / Trích lục bản đồ địa chính",
+          "is_mandatory": true,
+          "allow_director_waiver": true,
+          "ocr_document_type": "CADASTRAL_DRAWING",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "RE_COND_01",
+          "name": "Giấy phép xây dựng / Bản vẽ hoàn công (nếu có công trình xây dựng)",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "HAS_CONSTRUCTION",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "RE_COND_02",
+          "name": "Quyết định giao đất / Cho thuê đất & Chứng từ hoàn thành nghĩa vụ tài chính",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "LEASED_OR_ALLOCATED_LAND",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "RE_COND_03",
+          "name": "Hợp đồng thuê mặt bằng / Thông tin quy hoạch chi tiết 1/500",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "INCOME_OR_PROJECT_LAND",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        }
+      ]
+    },
+    "MACHINERY": {
+      "asset_class": "MACHINERY",
+      "display_name": "Máy móc, Thiết bị & Dây chuyền",
+      "circular_ref": "Thông tư 32/2024/TT-BTC",
+      "allowed_methods": ["COMPARISON", "REPLACEMENT_COST", "REPRODUCTION_COST"],
+      "ocr_fields": [
+        "equipment_name",
+        "brand_name",
+        "model_code",
+        "serial_number",
+        "capacity_spec",
+        "manufacture_year",
+        "origin_country",
+        "original_cost_vnd"
+      ],
+      "items": [
+        {
+          "code": "MC_MAND_01",
+          "name": "Danh mục tài sản chi tiết (Tên, Nhãn hiệu, Model, Serial, Năm SX, Nước SX, Công suất)",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "MACHINERY_INVENTORY_LIST",
+          "accepted_mime_types": ["application/pdf", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/csv"]
+        },
+        {
+          "code": "MC_MAND_02",
+          "name": "Hóa đơn GTGT / Hợp đồng mua bán chứng minh quyền sở hữu và nguyên giá",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "PURCHASE_INVOICE_CONTRACT",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "MC_COND_01",
+          "name": "Tờ khai hải quan & Chứng nhận xuất xứ/chất lượng (CO/CQ) đối với máy nhập khẩu",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "IMPORTED_EQUIPMENT",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "MC_COND_02",
+          "name": "Catalogue thông số kỹ thuật, nhật ký bảo dưỡng và biên bản nghiệm thu lắp đặt",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "USED_OR_LINE_EQUIPMENT",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        }
+      ]
+    },
+    "VEHICLE": {
+      "asset_class": "VEHICLE",
+      "display_name": "Phương tiện Vận tải",
+      "circular_ref": "Thông tư 32/2024/TT-BTC",
+      "allowed_methods": ["COMPARISON", "DEPRECIATED_REPLACEMENT_COST"],
+      "ocr_fields": [
+        "license_plate",
+        "chassis_number",
+        "engine_number",
+        "manufacture_year",
+        "payload_kg",
+        "seat_capacity",
+        "inspection_valid_until"
+      ],
+      "items": [
+        {
+          "code": "VH_MAND_01",
+          "name": "Giấy chứng nhận đăng ký xe / tàu (Cà vẹt)",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "VEHICLE_REGISTRATION",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+        },
+        {
+          "code": "VH_MAND_02",
+          "name": "Giấy chứng nhận kiểm định an toàn kỹ thuật và bảo vệ môi trường (Đăng kiểm còn hạn)",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "VEHICLE_INSPECTION_CERT",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+        },
+        {
+          "code": "VH_COND_01",
+          "name": "Sổ theo dõi bảo dưỡng định kỳ & Giấy chứng nhận bảo hiểm vật chất xe",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "ACTIVE_COMMERCIAL_VEHICLE",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "VH_COND_02",
+          "name": "Hợp đồng mua bán / Hóa đơn GTGT gốc",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "NEW_OR_FINANCED_VEHICLE",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        }
+      ]
+    },
+    "ENTERPRISE": {
+      "asset_class": "ENTERPRISE",
+      "display_name": "Doanh nghiệp & Phần vốn góp",
+      "circular_ref": "Thông tư 36/2024/TT-BTC",
+      "allowed_methods": ["NAV", "FCFF", "FCFE", "PE_MULTIPLE", "PB_MULTIPLE", "EV_EBITDA"],
+      "ocr_fields": [
+        "tax_code",
+        "charter_capital_vnd",
+        "shareholder_structure",
+        "revenue_last_year_vnd",
+        "ebitda_last_year_vnd",
+        "net_income_last_year_vnd",
+        "total_assets_vnd",
+        "total_liabilities_vnd"
+      ],
+      "items": [
+        {
+          "code": "EN_MAND_01",
+          "name": "Giấy chứng nhận đăng ký doanh nghiệp (ĐKKD) & Điều lệ công ty hiện hành",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "BUSINESS_REGISTRATION",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "EN_MAND_02",
+          "name": "Báo cáo tài chính kiểm toán hoặc nộp thuế 03–05 năm gần nhất",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "FINANCIAL_STATEMENTS",
+          "accepted_mime_types": ["application/pdf", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+        },
+        {
+          "code": "EN_MAND_03",
+          "name": "Bảng cân đối phát sinh tài khoản tại thời điểm thẩm định giá",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "TRIAL_BALANCE",
+          "accepted_mime_types": ["application/pdf", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+        },
+        {
+          "code": "EN_COND_01",
+          "name": "Kế hoạch kinh doanh và dòng tiền dự phóng 03–05 năm tới",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "DCF_APPROACH",
+          "accepted_mime_types": ["application/pdf", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+        },
+        {
+          "code": "EN_COND_02",
+          "name": "Danh mục TSCĐ, công nợ phải thu/phải trả trọng yếu, hợp đồng trọng yếu và hồ sơ pháp lý đất đai",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "NAV_APPROACH",
+          "accepted_mime_types": ["application/pdf", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+        }
+      ]
+    },
+    "INTANGIBLE": {
+      "asset_class": "INTANGIBLE",
+      "display_name": "Tài sản Vô hình",
+      "circular_ref": "Thông tư 37/2024/TT-BTC",
+      "allowed_methods": ["RELIEF_FROM_ROYALTY", "MEEM", "REPRODUCTION_COST"],
+      "ocr_fields": [
+        "protection_certificate_no",
+        "owner_name",
+        "protection_class",
+        "grant_date",
+        "expiry_date",
+        "territory_scope"
+      ],
+      "items": [
+        {
+          "code": "IN_MAND_01",
+          "name": "Văn bằng bảo hộ quyền sở hữu trí tuệ / nhãn hiệu / sáng chế còn hiệu lực",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "IP_PROTECTION_CERTIFICATE",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        },
+        {
+          "code": "IN_MAND_02",
+          "name": "Bản mô tả phạm vi quyền sử dụng, đối tượng bảo hộ và hiện trạng khai thác",
+          "is_mandatory": true,
+          "allow_director_waiver": false,
+          "ocr_document_type": "IP_SCOPE_DESCRIPTION",
+          "accepted_mime_types": ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+        },
+        {
+          "code": "IN_COND_01",
+          "name": "Báo cáo doanh thu, lợi nhuận 03–05 năm gắn trực tiếp với tài sản vô hình",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "INCOME_INTANGIBLE",
+          "accepted_mime_types": ["application/pdf", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+        },
+        {
+          "code": "IN_COND_02",
+          "name": "Hợp đồng Li-xăng (License) / Nhượng quyền (Franchise) & chứng từ chi phí R&D / Marketing",
+          "is_mandatory": false,
+          "allow_director_waiver": true,
+          "condition_tag": "ROYALTY_OR_COST_INTANGIBLE",
+          "accepted_mime_types": ["application/pdf", "image/jpeg", "image/png"]
+        }
+      ]
+    }
+  }
+}
