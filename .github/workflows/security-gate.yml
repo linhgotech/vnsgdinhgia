@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Trivy Filesystem Dependency & Misconfiguration Scan
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -76,7 +76,7 @@ jobs:
       - name: Build API Docker Image for CVE Scan
         run: docker build -f apps/api/Dockerfile -t valuos-api:sec-scan .
       - name: Trivy Scan API Docker Image
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: valuos-api:sec-scan
           severity: HIGH,CRITICAL
@@ -85,7 +85,7 @@ jobs:
       - name: Build AI Worker Docker Image for CVE Scan
         run: docker build -f apps/ai-worker/Dockerfile -t valuos-ai-worker:sec-scan ./apps/ai-worker
       - name: Trivy Scan AI Worker Docker Image
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: valuos-ai-worker:sec-scan
           severity: HIGH,CRITICAL
