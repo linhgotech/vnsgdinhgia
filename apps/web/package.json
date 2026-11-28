@@ -15,7 +15,7 @@
     "@valuos/shared-types": "workspace:*",
     "@valuos/valuation-rules": "workspace:*",
     "clsx": "^2.1.1",
-    "lucide-react": "^0.487.0",
+    "lucide-react": "^0.577.0",
     "maplibre-gl": "^6.4.1",
     "next": "^15.3.2",
     "react": "^19.1.0",
