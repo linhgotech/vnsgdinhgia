@@ -304,6 +304,31 @@ export const ResetPasswordWithOtpSchema = z.object({
 });
 export type ResetPasswordWithOtpDto = z.infer<typeof ResetPasswordWithOtpSchema>;
 
+export const AdminCreateUserSchema = z.object({
+  fullName: z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự.').max(200),
+  email: GmailAddressSchema,
+  password: StrongPasswordSchema,
+  role: VnsgUserRoleEnum,
+});
+export type AdminCreateUserDto = z.infer<typeof AdminCreateUserSchema>;
+
+export const AdminUpdateUserSchema = z
+  .object({
+    fullName: z.string().trim().min(2).max(200).optional(),
+    role: VnsgUserRoleEnum.optional(),
+    isActive: z.boolean().optional(),
+    newPassword: StrongPasswordSchema.optional(),
+  })
+  .refine(
+    (v) =>
+      v.fullName !== undefined ||
+      v.role !== undefined ||
+      v.isActive !== undefined ||
+      v.newPassword !== undefined,
+    'Cần cung cấp ít nhất một thông tin cần cập nhật.',
+  );
+export type AdminUpdateUserDto = z.infer<typeof AdminUpdateUserSchema>;
+
 // ============================================================================
 // 3C. CORE VALUATION ENGINE, QA 3-TIER & LICENSE / CONFLICT SCHEMAS
 // ============================================================================

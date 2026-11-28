@@ -12,11 +12,11 @@ interface BrandLogoProps {
 export function BrandLogo({ href = '/', size = 'md', showSlogan = true }: BrandLogoProps) {
   const imgDims =
     size === 'lg'
-      ? 'h-14 w-14'
+      ? 'h-16 w-16'
       : size === 'sm'
-        ? 'h-9 w-9'
-        : 'h-11 w-11';
-  const px = size === 'lg' ? 56 : size === 'sm' ? 36 : 44;
+        ? 'h-10 w-10'
+        : 'h-12 w-12';
+  const px = size === 'lg' ? 64 : size === 'sm' ? 40 : 48;
   const titleCls =
     size === 'lg'
       ? 'text-2xl tracking-[0.08em]'
@@ -29,17 +29,15 @@ export function BrandLogo({ href = '/', size = 'md', showSlogan = true }: BrandL
       : 'text-[10px] tracking-[0.22em]';
 
   const content = (
-    <div className="inline-flex items-center gap-3 select-none">
-      <div
-        className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[#d9be8b]/70 bg-white/95 p-1 shadow-[0_6px_18px_-6px_rgba(140,103,43,0.35)] ${imgDims}`}
-      >
+    <div className="inline-flex items-center gap-2.5 select-none">
+      <div className={`relative flex shrink-0 items-center justify-center bg-transparent ${imgDims}`}>
         <Image
           src={size === 'lg' ? '/brand/logo-dinh-gia.png' : '/brand/logo-icon-192.png'}
           alt="Logo ĐỊNH GIÁ Toàn Trình"
           width={px}
           height={px}
           priority
-          className="h-full w-full object-contain"
+          className="h-full w-full object-contain drop-shadow-[0_6px_14px_rgba(140,103,43,0.36)]"
         />
       </div>
       <div className="flex flex-col leading-none">

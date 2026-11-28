@@ -281,13 +281,13 @@ export function AppShell({
                   </Link>
 
                   <div className="vnsg-glass-pill flex items-center gap-2.5 rounded-full py-1 pl-1.5 pr-3.5">
-                    <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-[#d9be8b]/80 bg-white p-0.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#d9be8b]/60 bg-white/25 p-0.5 backdrop-blur-md">
                       <Image
                         src="/brand/logo-icon-64.png"
                         alt={user.fullName}
                         width={32}
                         height={32}
-                        className="h-full w-full object-contain"
+                        className="h-full w-full object-contain drop-shadow-[0_2px_6px_rgba(140,103,43,0.35)]"
                       />
                     </div>
                     <div className="hidden text-left leading-tight sm:block">

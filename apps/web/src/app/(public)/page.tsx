@@ -349,14 +349,14 @@ export default function AuthGatewayHomePage() {
             <div className="vnsg-hologram-card rounded-[24px] p-6">
               <div className="relative z-10 flex items-start justify-between gap-4">
                 <div className="flex items-center gap-3.5">
-                  <div className="h-14 w-14 overflow-hidden rounded-2xl border border-[#d9be8b]/80 bg-white/95 p-1 shadow-md">
+                  <div className="relative flex h-16 w-16 shrink-0 items-center justify-center bg-transparent">
                     <Image
                       src="/brand/logo-dinh-gia.png"
                       alt="Biểu trưng Khiên Rồng ĐỊNH GIÁ"
-                      width={56}
-                      height={56}
+                      width={64}
+                      height={64}
                       priority
-                      className="h-full w-full object-contain"
+                      className="h-full w-full object-contain drop-shadow-[0_8px_18px_rgba(140,103,43,0.38)]"
                     />
                   </div>
                   <div>

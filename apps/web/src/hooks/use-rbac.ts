@@ -181,6 +181,7 @@ export function useRbac() {
   const canManageComparables = hasRole('APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR');
   const canEvaluateCalculation = hasRole('APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR');
   const canManageGovernance = hasRole('QC_MANAGER', 'DIRECTOR');
+  const canManageUsers = hasRole('DIRECTOR');
   const canApproveTier2 = (assignedAppraiserId?: string | null): boolean => {
     if (!user) return false;
     if (!hasRole('QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')) return false;
@@ -203,6 +204,7 @@ export function useRbac() {
     canManageComparables,
     canEvaluateCalculation,
     canManageGovernance,
+    canManageUsers,
     canApproveTier2,
     canSignCertificate,
   };

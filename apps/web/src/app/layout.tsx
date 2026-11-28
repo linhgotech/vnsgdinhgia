@@ -14,10 +14,10 @@ export const metadata: Metadata = {
   manifest: '/manifest.json',
   icons: {
     icon: [
-      { url: '/brand/logo-icon-64.png', sizes: '64x64', type: 'image/png' },
-      { url: '/brand/logo-icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/brand/logo-icon-64.png?v=2', sizes: '64x64', type: 'image/png' },
+      { url: '/brand/logo-icon-192.png?v=2', sizes: '192x192', type: 'image/png' },
     ],
-    apple: [{ url: '/brand/logo-icon-192.png', sizes: '192x192', type: 'image/png' }],
+    apple: [{ url: '/brand/logo-icon-192.png?v=2', sizes: '192x192', type: 'image/png' }],
   },
 };
 

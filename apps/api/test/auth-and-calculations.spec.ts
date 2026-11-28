@@ -2,6 +2,7 @@ import { PrismaService } from '../src/common/prisma.service';
 import { VnsgShieldService } from '../src/shield/shield.service';
 import { AuthService } from '../src/auth/auth.service';
 import { CalculationsService } from '../src/calculations/calculations.service';
+import { GovernanceService } from '../src/governance/governance.service';
 
 describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calculation Engine', () => {
   const tenantId = '11111111-1111-4111-8111-111111111111';
@@ -220,5 +221,94 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
       },
     });
     expect(Number(royaltyEval.sheet.concludedTotalValueVnd)).toBeGreaterThan(1_000_000_000);
+  });
+
+  test('GovernanceService chặn leo thang đặc quyền SUPER_ADMIN, chặn tự khóa tài khoản và thu hồi phiên khi đổi vai trò', async () => {
+    const governanceService = new GovernanceService(
+      mockPrisma as unknown as PrismaService,
+      shield,
+    );
+
+    // 1. DIRECTOR không được phép tạo tài khoản SUPER_ADMIN
+    await expect(
+      governanceService.createUser(
+        tenantId,
+        { userId, role: 'DIRECTOR' },
+        {
+          fullName: 'Test Escalation',
+          email: 'escalate@gmail.com',
+          password: 'StrongPassword2026',
+          role: 'SUPER_ADMIN',
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { error: { code: 'PRIVILEGE_ESCALATION_BLOCKED' } },
+    });
+
+    // 2. DIRECTOR tạo thành công LICENSED_APPRAISER
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce(null);
+    const created = await governanceService.createUser(
+      tenantId,
+      { userId, role: 'DIRECTOR' },
+      {
+        fullName: 'Trần Quốc Bảo',
+        email: 'tdv.test@gmail.com',
+        password: 'StrongPassword2026',
+        role: 'LICENSED_APPRAISER',
+      },
+    );
+    expect(created.email).toBe('tdv.test@gmail.com');
+    expect(created.role).toBe('LICENSED_APPRAISER');
+
+    // 3. Chặn tự khóa tài khoản đang đăng nhập
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
+      id: userId,
+      email: 'director@gmail.com',
+      role: 'DIRECTOR',
+      isActive: true,
+    });
+    await expect(
+      governanceService.updateUser(
+        tenantId,
+        { userId, role: 'DIRECTOR' },
+        userId,
+        { isActive: false },
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { error: { code: 'SELF_LOCKOUT_PREVENTED' } },
+    });
+
+    // 4. Nâng/đổi vai trò người khác tự động thu hồi refreshTokenFamilyHash
+    const staffId = '44444444-4444-4444-8444-444444444444';
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
+      id: staffId,
+      email: 'staff@gmail.com',
+      role: 'APPRAISER_STAFF',
+      isActive: true,
+    });
+    mockPrisma.vnsgUser.update.mockResolvedValueOnce({
+      id: staffId,
+      email: 'staff@gmail.com',
+      fullName: 'Phạm Đức Anh',
+      role: 'QC_MANAGER',
+      isActive: true,
+      mfaEnabled: false,
+      lastLoginAt: null,
+      createdAt: new Date(),
+    });
+    const updated = await governanceService.updateUser(
+      tenantId,
+      { userId, role: 'DIRECTOR' },
+      staffId,
+      { role: 'QC_MANAGER' },
+    );
+    expect(updated.role).toBe('QC_MANAGER');
+    expect(mockPrisma.vnsgUser.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ refreshTokenFamilyHash: null }),
+      }),
+    );
   });
 });

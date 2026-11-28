@@ -1,8 +1,19 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import type { CreateAppraiserLicenseDto, CreateConflictEntityDto } from '@valuos/shared-types';
+import type {
+  AdminCreateUserDto,
+  AdminUpdateUserDto,
+  CreateAppraiserLicenseDto,
+  CreateConflictEntityDto,
+  VnsgUserRole,
+} from '@valuos/shared-types';
 import { PrismaService } from '../common/prisma.service';
 import { VnsgDomainException } from '../common/envelope';
 import { VnsgShieldService } from '../shield/shield.service';
+
+export interface GovernanceActorContext {
+  userId: string;
+  role: VnsgUserRole;
+}
 
 @Injectable()
 export class GovernanceService {
@@ -10,6 +21,180 @@ export class GovernanceService {
     private readonly prisma: PrismaService,
     private readonly shield: VnsgShieldService,
   ) {}
+
+  public async listUsers(tenantId: string) {
+    return this.prisma.vnsgUser.findMany({
+      where: { tenantId },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        mfaEnabled: true,
+        lastLoginAt: true,
+        createdAt: true,
+        appraiserLicenses: {
+          select: {
+            id: true,
+            licenseNumber: true,
+            status: true,
+            validTo: true,
+          },
+        },
+      },
+      orderBy: [{ createdAt: 'asc' }],
+    });
+  }
+
+  public async createUser(
+    tenantId: string,
+    actor: GovernanceActorContext,
+    dto: AdminCreateUserDto,
+  ) {
+    if (dto.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'PRIVILEGE_ESCALATION_BLOCKED',
+        'Chỉ Quản trị Hệ thống Cấp cao (SUPER_ADMIN) mới có quyền cấp vai trò SUPER_ADMIN.',
+      );
+    }
+
+    const emailLower = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.vnsgUser.findFirst({
+      where: { email: emailLower },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new VnsgDomainException(
+        HttpStatus.CONFLICT,
+        'EMAIL_ALREADY_REGISTERED',
+        'Địa chỉ Gmail này đã tồn tại trên hệ thống ĐỊNH GIÁ Toàn Trình.',
+      );
+    }
+
+    const passwordHash = this.shield.crypto.hashPassword(dto.password);
+    const created = await this.prisma.vnsgUser.create({
+      data: {
+        tenantId,
+        email: emailLower,
+        fullName: dto.fullName.trim(),
+        role: dto.role,
+        passwordHash,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        mfaEnabled: true,
+        lastLoginAt: true,
+        createdAt: true,
+      },
+    });
+
+    await this.shield.appendAuditRecord({
+      tenantId,
+      entityType: 'USER',
+      entityId: created.id,
+      action: 'USER_CREATED_BY_ADMIN',
+      actorUserId: actor.userId,
+      payload: {
+        email: created.email,
+        role: created.role,
+      },
+    });
+
+    return created;
+  }
+
+  public async updateUser(
+    tenantId: string,
+    actor: GovernanceActorContext,
+    targetUserId: string,
+    dto: AdminUpdateUserDto,
+  ) {
+    const target = await this.prisma.vnsgUser.findFirst({
+      where: { id: targetUserId, tenantId },
+      select: { id: true, email: true, role: true, isActive: true },
+    });
+    if (!target) {
+      throw new VnsgDomainException(
+        HttpStatus.NOT_FOUND,
+        'USER_NOT_FOUND',
+        'Không tìm thấy tài khoản người dùng trong tổ chức.',
+      );
+    }
+
+    if (
+      (target.role === 'SUPER_ADMIN' || dto.role === 'SUPER_ADMIN') &&
+      actor.role !== 'SUPER_ADMIN'
+    ) {
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'PRIVILEGE_ESCALATION_BLOCKED',
+        'Chỉ Quản trị Hệ thống Cấp cao (SUPER_ADMIN) mới được phép thay đổi quyền SUPER_ADMIN.',
+      );
+    }
+
+    if (
+      target.id === actor.userId &&
+      (dto.isActive === false || (dto.role !== undefined && dto.role !== target.role))
+    ) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'SELF_LOCKOUT_PREVENTED',
+        'Không thể tự khóa hoặc tự hạ cấp quyền tài khoản quản trị đang đăng nhập.',
+      );
+    }
+
+    const shouldRevokeSessions =
+      dto.isActive === false ||
+      (dto.role !== undefined && dto.role !== target.role) ||
+      dto.newPassword !== undefined;
+
+    const updated = await this.prisma.vnsgUser.update({
+      where: { id: target.id },
+      data: {
+        ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+        ...(dto.role !== undefined ? { role: dto.role } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.newPassword !== undefined
+          ? { passwordHash: this.shield.crypto.hashPassword(dto.newPassword) }
+          : {}),
+        ...(shouldRevokeSessions ? { refreshTokenFamilyHash: null } : {}),
+      },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        mfaEnabled: true,
+        lastLoginAt: true,
+        createdAt: true,
+      },
+    });
+
+    await this.shield.appendAuditRecord({
+      tenantId,
+      entityType: 'USER',
+      entityId: updated.id,
+      action: 'USER_RBAC_UPDATED',
+      actorUserId: actor.userId,
+      payload: {
+        previousRole: target.role,
+        newRole: updated.role,
+        previousActive: target.isActive,
+        newActive: updated.isActive,
+        passwordRotated: Boolean(dto.newPassword),
+      },
+    });
+
+    return updated;
+  }
 
   public async listLicenses(tenantId: string) {
     return this.prisma.vnsgAppraiserLicense.findMany({
