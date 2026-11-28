@@ -18,7 +18,7 @@ jobs:
     name: 1. Gitleaks Full History Secret Scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Run Open-Source Gitleaks CLI (No Paid Action Wrapper)
@@ -33,7 +33,7 @@ jobs:
     name: 2. VNSG Prefix, RLS, Zero-Client-Secret & Hardening Gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -46,7 +46,7 @@ jobs:
     name: 3. SAST OWASP Top 10 (Semgrep + CodeQL)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -80,7 +80,7 @@ jobs:
     name: 4. Trivy CVE Scan (HIGH/CRITICAL Dependencies & Docker Images)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Official Trivy CLI via Signed Aqua APT Repo
         run: |
           sudo apt-get update -qq
