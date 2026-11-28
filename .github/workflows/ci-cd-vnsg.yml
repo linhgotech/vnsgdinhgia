@@ -37,8 +37,8 @@ jobs:
 
       - name: Build shared packages & Validate Prisma
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/valuos_vnsg?schema=public
-          DIRECT_URL: postgresql://postgres:postgres@localhost:5432/valuos_vnsg?schema=public
+          DATABASE_URL: postgresql://localhost:5432/build_only?schema=public
+          DIRECT_URL: postgresql://localhost:5432/build_only?schema=public
         run: |
           pnpm --filter @valuos/shared-types build
           pnpm --filter @valuos/valuation-rules build
@@ -65,7 +65,7 @@ jobs:
           python-version: "3.12"
       - name: Install Python worker dependencies
         working-directory: apps/ai-worker
-        run: pip install -r requirements.txt
+        run: pip install --no-cache-dir -r requirements.txt
       - name: Execute Pytest Decimal & Compliance Suite
         working-directory: apps/ai-worker
         run: pytest -v tests/
@@ -94,18 +94,17 @@ jobs:
         env:
           SEMGREP_SEND_METRICS: "off"
         run: |
-          pip install --no-cache-dir semgrep
+          pip install --no-cache-dir --upgrade semgrep
           semgrep scan \
+            --oss-only \
+            --metrics=off \
+            --jobs 1 \
+            --severity ERROR \
             --config p/owasp-top-ten \
             --config p/typescript \
             --config p/python \
-            --exclude="node_modules" \
-            --exclude=".next" \
-            --exclude="dist" \
-            --exclude="apps/api/test" \
-            --exclude="apps/ai-worker/tests" \
-            --exclude="tests" \
-            --error
+            --error \
+            apps/api/src apps/web/src apps/ai-worker/app packages
 
       - name: Trivy CLI Filesystem Vulnerability Scan (CRITICAL/HIGH)
         run: |

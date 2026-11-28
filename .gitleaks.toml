@@ -3,7 +3,7 @@ title = "VALUOS-VN Gitleaks Security Configuration"
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Cho phep cac khoa mau gia lap/placeholder trong template .env.example, unit test va local dev config"
 paths = [
   '''^\.env\.example$''',
@@ -16,7 +16,6 @@ paths = [
   '''^tests/load/k6-valuos-stress\.js$''',
   '''^docs/.*\.md$''',
 ]
-
 regexes = [
   '''0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef''',
   '''fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210''',

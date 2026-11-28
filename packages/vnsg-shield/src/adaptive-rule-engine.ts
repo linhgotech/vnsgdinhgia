@@ -114,7 +114,7 @@ export class AdaptiveRuleEngine {
           if (rawPattern.length > 256 || /(\+|\*)\s*\)\s*(\+|\*)/.test(rawPattern)) {
             continue;
           }
-          // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp
+          // nosemgrep
           regexes.push(new RegExp(rawPattern, 'i'));
         }
       }

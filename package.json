@@ -23,6 +23,11 @@
     "@types/node": "^22.15.3"
   },
   "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "prisma"
+    ],
     "overrides": {
       "postcss": ">=8.5.18",
       "deepmerge-ts": ">=8.0.0",

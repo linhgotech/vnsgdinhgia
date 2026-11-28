@@ -3,9 +3,10 @@
 # ==============================================================================
 FROM python:3.12-slim AS builder
 WORKDIR /build
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     build-essential libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libffi-dev \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir --upgrade pip wheel
 COPY requirements.txt .
 RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 
@@ -14,6 +15,7 @@ WORKDIR /app
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     curl libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir --upgrade pip \
  && groupadd -r vnsg && useradd -r -g vnsg vnsg
 
 COPY --from=builder /wheels /wheels

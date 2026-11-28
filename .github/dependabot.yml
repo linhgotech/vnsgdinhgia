@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # 1. Quét & tự động mở PR vá CVE hàng tuần cho Monorepo JS/TS (pnpm)
+  # 1. Quét & tự động mở PR vá lỗ hổng hàng tuần cho Monorepo JS/TS (pnpm) — chỉ minor/patch & security
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -8,7 +8,10 @@ updates:
       day: "monday"
       time: "02:00"
       timezone: "Asia/Ho_Chi_Minh"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     labels:
       - "security"
       - "dependencies"
@@ -27,7 +30,10 @@ updates:
       day: "monday"
       time: "02:30"
       timezone: "Asia/Ho_Chi_Minh"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     labels:
       - "security"
       - "dependencies"
@@ -41,6 +47,7 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 2
     labels:
       - "security"
       - "docker"
@@ -52,6 +59,7 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 2
     labels:
       - "security"
       - "docker"
@@ -64,6 +72,7 @@ updates:
       day: "monday"
       time: "03:30"
       timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 3
     labels:
       - "security"
       - "ci-cd"

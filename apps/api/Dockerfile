@@ -2,11 +2,12 @@
 # VALUOS-VN API (NestJS 11) — Multi-stage Production Dockerfile (Render/Local)
 # ==============================================================================
 FROM node:22-alpine AS base
-RUN corepack enable && corepack prepare pnpm@10.10.0 --activate
+RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl libc6-compat \
+ && corepack enable && corepack prepare pnpm@10.10.0 --activate
 WORKDIR /app
 
 FROM base AS deps
-COPY package.json pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json tsconfig.base.json ./
 COPY packages/shared-types/package.json packages/shared-types/
 COPY packages/valuation-rules/package.json packages/valuation-rules/
 COPY packages/vnsg-shield/package.json packages/vnsg-shield/
@@ -19,11 +20,13 @@ COPY apps/api ./apps/api
 RUN pnpm --filter @valuos/shared-types build \
  && pnpm --filter @valuos/valuation-rules build \
  && pnpm --filter @valuos/vnsg-shield build \
- && pnpm --filter @valuos/api prisma:generate \
+ && DATABASE_URL="postgresql://localhost:5432/build_only?schema=public" \
+    DIRECT_URL="postgresql://localhost:5432/build_only?schema=public" \
+    pnpm --filter @valuos/api prisma:generate \
  && pnpm --filter @valuos/api build
 
 FROM node:22-alpine AS runner
-RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl curl \
+RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl libc6-compat curl \
  && addgroup -S vnsg && adduser -S vnsg -G vnsg
 WORKDIR /app
 ENV NODE_ENV=production

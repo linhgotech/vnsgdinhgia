@@ -74,13 +74,15 @@ const rlsViolations = [];
 if (!hardeningSql) {
   rlsViolations.push('Thiếu tệp infra/supabase/security-hardening.sql');
 } else {
+  const sqlLower = hardeningSql.toLowerCase();
   for (const tbl of vnsgTables) {
-    const hasEnable = new RegExp(`ALTER\\s+TABLE\\s+(public\\.)?${tbl}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(
-      hardeningSql,
-    );
-    const hasForce = new RegExp(`ALTER\\s+TABLE\\s+(public\\.)?${tbl}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(
-      hardeningSql,
-    );
+    const tblLower = tbl.toLowerCase();
+    const hasEnable =
+      sqlLower.includes(`alter table public.${tblLower} enable row level security`) ||
+      sqlLower.includes(`alter table ${tblLower} enable row level security`);
+    const hasForce =
+      sqlLower.includes(`alter table public.${tblLower} force row level security`) ||
+      sqlLower.includes(`alter table ${tblLower} force row level security`);
     if (!hasEnable || !hasForce) {
       rlsViolations.push(`Bảng ${tbl} thiếu ENABLE hoặc FORCE ROW LEVEL SECURITY`);
     }

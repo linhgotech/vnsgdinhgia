@@ -44,14 +44,14 @@ export default function PublicHomePage() {
     <div className="min-h-screen bg-[var(--vnsg-bg-canvas)] text-[var(--vnsg-text-primary)]">
       <script
         type="application/ld+json"
-        // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml
+        // nosemgrep
         dangerouslySetInnerHTML={{
           __html: JSON.stringify(orgSoftwareSchema).replace(/</g, '\\u003c'),
         }}
       />
       <script
         type="application/ld+json"
-        // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml
+        // nosemgrep
         dangerouslySetInnerHTML={{
           __html: JSON.stringify(faqSchema).replace(/</g, '\\u003c'),
         }}

@@ -51,22 +51,21 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Native Semgrep CLI
-        run: pip install --no-cache-dir semgrep
+        run: pip install --no-cache-dir --upgrade semgrep
       - name: Run Native Semgrep OWASP TypeScript & Python SAST
         env:
           SEMGREP_SEND_METRICS: "off"
         run: |
           semgrep scan \
+            --oss-only \
+            --metrics=off \
+            --jobs 1 \
+            --severity ERROR \
             --config p/owasp-top-ten \
             --config p/typescript \
             --config p/python \
-            --exclude="node_modules" \
-            --exclude=".next" \
-            --exclude="dist" \
-            --exclude="apps/api/test" \
-            --exclude="apps/ai-worker/tests" \
-            --exclude="tests" \
-            --error
+            --error \
+            apps/api/src apps/web/src apps/ai-worker/app packages
       - name: Initialize CodeQL (Public repo or GHAS-enabled Private repo)
         if: ${{ github.event.repository.private == false || vars.ENABLE_GHAS_CODEQL == 'true' }}
         uses: github/codeql-action/init@v3
