@@ -12,18 +12,26 @@ RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 
 FROM python:3.12-slim AS runner
 WORKDIR /app
+ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
-    curl libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info fonts-dejavu-core \
+    curl libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 \
+    libharfbuzz-subset0 libgdk-pixbuf-2.0-0 shared-mime-info fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir --upgrade pip \
  && groupadd -r vnsg && useradd -r -g vnsg vnsg
 
 COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir /wheels/* \
+RUN pip install --no-cache-dir --no-index --find-links=/wheels /wheels/* \
  && rm -rf /wheels \
  && (pip uninstall -y setuptools wheel || true) \
- && (find /usr/local/lib /usr/lib -maxdepth 5 \( -name "setuptools*" -o -name "pkg_resources*" \) -exec rm -rf {} + 2>/dev/null || true) \
- && python -c "import fastapi, uvicorn, pydantic, numpy, scipy, docxtpl, docx, weasyprint, qrcode, httpx; print('AI_WORKER_RUNTIME_IMPORTS_OK')"
+ && (pip uninstall -y pip || true) \
+ && rm -rf /usr/local/lib/python3.12/ensurepip \
+    /usr/local/lib/python3.12/site-packages/pip* \
+    /usr/local/lib/python3.12/site-packages/setuptools* \
+    /usr/local/lib/python3.12/site-packages/pkg_resources* \
+    /usr/local/lib/python3.12/site-packages/wheel* \
+    /usr/local/bin/pip* \
+    /root/.cache \
+ && python -c "import fastapi, uvicorn, pydantic, numpy, scipy, docxtpl, docx, weasyprint, qrcode, httpx; assert len(weasyprint.HTML(string='<p>VALUOS-VN</p>').write_pdf()) > 0; print('AI_WORKER_RUNTIME_OK')"
 COPY --chown=vnsg:vnsg app ./app
 
 USER vnsg
