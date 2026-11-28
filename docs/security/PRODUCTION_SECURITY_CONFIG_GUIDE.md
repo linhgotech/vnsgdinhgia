@@ -66,13 +66,16 @@
    - Tạo Project chọn Region **Singapore (`ap-southeast-1`)**, mật khẩu Postgres tối thiểu 24 ký tự ngẫu nhiên.
    - Vào **Project Settings ➔ Database ➔ SSL Configuration** ➔ bật **Enforce SSL on incoming connections** (từ chối mọi kết nối không mã hóa TLS).
    - Bật **Network Restrictions** (nếu dùng gói Pro/Team trở lên): chỉ whitelist dải Outbound IP tĩnh của Render Singapore và IP văn phòng quản trị.
-2. **Đẩy Schema Prisma & Chạy Script Hardening (20 bảng `vnsg_*`):**
-   - Chạy từ máy quản trị hoặc CI Environment `production`:
-     ```bash
-     pnpm --filter @valuos/api exec prisma db push --schema prisma/schema.prisma
-     ```
-   - Mở **Supabase Dashboard ➔ SQL Editor ➔ New Query**, dán toàn bộ nội dung tệp **`infra/supabase/security-hardening.sql`** và nhấn **Run** (an toàn chạy lại nhiều lần — idempotent).
-   - Cấp mật khẩu đăng nhập riêng cho tài khoản ứng dụng `vnsg_app_role` (chỉ có quyền tối thiểu, không thể `DROP`/`TRUNCATE`/`DELETE` Audit Chain):
+2. **Khởi tạo 20 bảng `vnsg_*` & Chạy Script Hardening theo đúng thứ tự 2 bước:**
+   - **Bước 2.1 — Tạo đủ 20 bảng `vnsg_*`, PostGIS/pgvector & Seed Rules (chọn 1 trong 2 cách):**
+     - *Cách 1 (Khuyên dùng — 100% trên trình duyệt, không lỗi IPv6):* Mở **Supabase Dashboard ➔ SQL Editor ➔ New Query**, dán toàn bộ nội dung tệp **`infra/supabase/00_create_vnsg_schema.sql`** và nhấn **Run** (an toàn chạy lại nhiều lần — idempotent).
+     - *Cách 2 (Qua CLI cục bộ / CI):* Dùng chuỗi kết nối **Session Pooler (IPv4, port 5432)** rồi chạy:
+       ```bash
+       pnpm --filter @valuos/api exec prisma db push --schema prisma/schema.prisma
+       ```
+   - **Bước 2.2 — Khóa bảo mật Production (RLS 20/20 bảng + Role tối thiểu + WORM 10 năm + 3 Private Buckets):**
+     - Mở **Supabase Dashboard ➔ SQL Editor ➔ New Query**, dán toàn bộ nội dung tệp **`infra/supabase/security-hardening.sql`** và nhấn **Run** (chỉ chạy SAU khi Bước 2.1 đã hoàn tất).
+   - **Bước 2.3 — Cấp mật khẩu đăng nhập riêng cho tài khoản ứng dụng `vnsg_app_role`** (chỉ có quyền tối thiểu, không thể `DROP`/`TRUNCATE`/`DELETE` Audit Chain):
      ```sql
      ALTER ROLE vnsg_app_role WITH LOGIN PASSWORD '<MAT_KHAU_MANH_32_KY_TU>';
      ```

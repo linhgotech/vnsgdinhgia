@@ -13,16 +13,22 @@
 
 BEGIN;
 
-CREATE EXTENSION IF NOT EXISTS postgis;
-CREATE EXTENSION IF NOT EXISTS vector;
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+SET LOCAL search_path TO public, extensions;
 
 -- ============================================================================
 -- 1. LEAST PRIVILEGE DATABASE ROLE (vnsg_app_role)
--- Thu hồi quyền PUBLIC trên schema public và chặn TRUNCATE/DROP/DDL từ app runtime
+-- Thu hồi quyền PUBLIC trên 20 bảng vnsg_* và chặn TRUNCATE/DROP/DDL từ app runtime
 -- ============================================================================
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+DO $$
+BEGIN
+  REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE NOTICE 'Bo qua REVOKE CREATE ON SCHEMA public (da duoc Supabase khoa mac dinh tren PostgreSQL 15+).';
+END $$;
 
 DO $$
 BEGIN
@@ -32,6 +38,7 @@ BEGIN
 END $$;
 
 GRANT USAGE ON SCHEMA public TO vnsg_app_role;
+GRANT USAGE ON SCHEMA extensions TO vnsg_app_role;
 
 DO $$
 DECLARE
@@ -114,6 +121,9 @@ EXCEPTION WHEN OTHERS THEN
   RETURN 'ANONYMOUS';
 END;
 $$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public;
+
+GRANT EXECUTE ON FUNCTION public.vnsg_current_tenant_uuid() TO vnsg_app_role, authenticated;
+GRANT EXECUTE ON FUNCTION public.vnsg_current_actor_role() TO vnsg_app_role, authenticated;
 
 -- ============================================================================
 -- 3. BẬT & ÉP BUỘC ROW LEVEL SECURITY (ENABLE + FORCE) TRÊN 100% 20 BẢNG vnsg_*
