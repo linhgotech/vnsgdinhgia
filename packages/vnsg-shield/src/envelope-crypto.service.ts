@@ -95,7 +95,7 @@ export class EnvelopeCryptoService {
     const dek = crypto.randomBytes(32);
 
     const dataIv = crypto.randomBytes(12);
-    const dataCipher = crypto.createCipheriv('aes-256-gcm', dek, dataIv);
+    const dataCipher = crypto.createCipheriv('aes-256-gcm', dek, dataIv, { authTagLength: 16 });
     dataCipher.setAAD(Buffer.from(`${tenantId}:${aadContext}`, 'utf8'));
     const encryptedData = Buffer.concat([
       dataCipher.update(plaintext, 'utf8'),
@@ -104,7 +104,7 @@ export class EnvelopeCryptoService {
     const dataTag = dataCipher.getAuthTag();
 
     const wrapIv = crypto.randomBytes(12);
-    const wrapCipher = crypto.createCipheriv('aes-256-gcm', twk, wrapIv);
+    const wrapCipher = crypto.createCipheriv('aes-256-gcm', twk, wrapIv, { authTagLength: 16 });
     wrapCipher.setAAD(Buffer.from(`v${keyVersion}:${tenantId}`, 'utf8'));
     const wrappedDek = Buffer.concat([wrapCipher.update(dek), wrapCipher.final()]);
     const wrapTag = wrapCipher.getAuthTag();
@@ -125,15 +125,21 @@ export class EnvelopeCryptoService {
 
   public decryptField(envelope: string, tenantId: string, aadContext: string): string {
     const parts = this.parseEnvelope(envelope);
+    const wrapTag = Buffer.from(parts.wrapTagB64, 'base64');
+    const dataTag = Buffer.from(parts.dataTagB64, 'base64');
+    if (wrapTag.length !== 16 || dataTag.length !== 16) {
+      throw new Error('VNSG_SHIELD_INVALID_AUTH_TAG: GCM authentication tag bắt buộc đúng 16 bytes (128-bit).');
+    }
     const twk = this.deriveTenantWrappingKey(tenantId, parts.keyVersion);
 
     const unwrapDecipher = crypto.createDecipheriv(
       'aes-256-gcm',
       twk,
       Buffer.from(parts.wrapIvB64, 'base64'),
+      { authTagLength: 16 },
     );
     unwrapDecipher.setAAD(Buffer.from(`v${parts.keyVersion}:${tenantId}`, 'utf8'));
-    unwrapDecipher.setAuthTag(Buffer.from(parts.wrapTagB64, 'base64'));
+    unwrapDecipher.setAuthTag(wrapTag);
     const dek = Buffer.concat([
       unwrapDecipher.update(Buffer.from(parts.wrappedDekB64, 'base64')),
       unwrapDecipher.final(),
@@ -143,9 +149,10 @@ export class EnvelopeCryptoService {
       'aes-256-gcm',
       dek,
       Buffer.from(parts.dataIvB64, 'base64'),
+      { authTagLength: 16 },
     );
     dataDecipher.setAAD(Buffer.from(`${tenantId}:${aadContext}`, 'utf8'));
-    dataDecipher.setAuthTag(Buffer.from(parts.dataTagB64, 'base64'));
+    dataDecipher.setAuthTag(dataTag);
     const plaintext = Buffer.concat([
       dataDecipher.update(Buffer.from(parts.ciphertextB64, 'base64')),
       dataDecipher.final(),
@@ -166,14 +173,20 @@ export class EnvelopeCryptoService {
       return envelope;
     }
 
+    const wrapTag = Buffer.from(parts.wrapTagB64, 'base64');
+    if (wrapTag.length !== 16) {
+      throw new Error('VNSG_SHIELD_INVALID_AUTH_TAG: GCM wrap authentication tag bắt buộc đúng 16 bytes.');
+    }
+
     const oldTwk = this.deriveTenantWrappingKey(tenantId, parts.keyVersion);
     const unwrapDecipher = crypto.createDecipheriv(
       'aes-256-gcm',
       oldTwk,
       Buffer.from(parts.wrapIvB64, 'base64'),
+      { authTagLength: 16 },
     );
     unwrapDecipher.setAAD(Buffer.from(`v${parts.keyVersion}:${tenantId}`, 'utf8'));
-    unwrapDecipher.setAuthTag(Buffer.from(parts.wrapTagB64, 'base64'));
+    unwrapDecipher.setAuthTag(wrapTag);
     const dek = Buffer.concat([
       unwrapDecipher.update(Buffer.from(parts.wrappedDekB64, 'base64')),
       unwrapDecipher.final(),
@@ -181,7 +194,7 @@ export class EnvelopeCryptoService {
 
     const newTwk = this.deriveTenantWrappingKey(tenantId, targetKeyVersion);
     const newWrapIv = crypto.randomBytes(12);
-    const wrapCipher = crypto.createCipheriv('aes-256-gcm', newTwk, newWrapIv);
+    const wrapCipher = crypto.createCipheriv('aes-256-gcm', newTwk, newWrapIv, { authTagLength: 16 });
     wrapCipher.setAAD(Buffer.from(`v${targetKeyVersion}:${tenantId}`, 'utf8'));
     const newWrappedDek = Buffer.concat([wrapCipher.update(dek), wrapCipher.final()]);
     const newWrapTag = wrapCipher.getAuthTag();

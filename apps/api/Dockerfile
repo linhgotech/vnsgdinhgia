@@ -19,14 +19,16 @@ COPY packages ./packages
 COPY apps/api ./apps/api
 RUN pnpm --filter @valuos/shared-types build \
  && pnpm --filter @valuos/valuation-rules build \
- && pnpm --filter @valuos/vnsg-shield build \
- && DATABASE_URL="postgresql://localhost:5432/build_only?schema=public" \
+ && pnpm --filter @valuos/vnsg-shield build
+RUN DATABASE_URL="postgresql://localhost:5432/build_only?schema=public" \
     DIRECT_URL="postgresql://localhost:5432/build_only?schema=public" \
-    pnpm --filter @valuos/api prisma:generate \
- && pnpm --filter @valuos/api build
+    pnpm --filter @valuos/api prisma:generate
+RUN pnpm --filter @valuos/api build
 
 FROM node:22-alpine AS runner
 RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl libc6-compat curl \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
  && addgroup -S vnsg && adduser -S vnsg -G vnsg
 WORKDIR /app
 ENV NODE_ENV=production
