@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
 import {
   CreateValuationCaseSchema,
+  QaDecisionSchema,
   SubmitFieldInspectionSchema,
   TransitionStageSchema,
 } from '@valuos/shared-types';
@@ -18,6 +19,18 @@ import { CasesService } from './cases.service';
 export class CasesController {
   constructor(private readonly casesService: CasesService) {}
 
+  @Get('dashboard-summary')
+  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  public async dashboardSummary(@Req() req: VnsgAuthenticatedRequest) {
+    const user = req.vnsgUser!;
+    const summary = await this.casesService.getDashboardSummary(
+      user.tenantId,
+      user.userId,
+      user.role,
+    );
+    return buildSuccessEnvelope(summary);
+  }
+
   @Get()
   @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
   public async list(@Req() req: VnsgAuthenticatedRequest) {
@@ -34,7 +47,7 @@ export class CasesController {
       throw new VnsgDomainException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
-        'Dữ liệu tạo hồ sơ thẩm định giá không hợp lệ.',
+        parsed.error.issues[0]?.message ?? 'Dữ liệu tạo hồ sơ thẩm định giá không hợp lệ.',
         undefined,
         { issues: parsed.error.issues },
       );
@@ -50,6 +63,56 @@ export class CasesController {
     const user = req.vnsgUser!;
     const detail = await this.casesService.getCaseDetail(user.tenantId, caseId);
     return buildSuccessEnvelope(detail);
+  }
+
+  @Get(':id/report-preview')
+  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  public async reportPreview(@Req() req: VnsgAuthenticatedRequest, @Param('id') caseId: string) {
+    const user = req.vnsgUser!;
+    const preview = await this.casesService.buildAutoDocReportPreview(user.tenantId, caseId);
+    return buildSuccessEnvelope(preview);
+  }
+
+  @Get(':id/audit-chain')
+  @VnsgRoles('CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  public async auditChain(@Req() req: VnsgAuthenticatedRequest, @Param('id') caseId: string) {
+    const user = req.vnsgUser!;
+    const chain = await this.casesService.getCaseAuditChain(user.tenantId, caseId);
+    return buildSuccessEnvelope(chain);
+  }
+
+  @Post(':id/qa-audit')
+  @VnsgRoles('APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  public async runQaAudit(@Req() req: VnsgAuthenticatedRequest, @Param('id') caseId: string) {
+    const user = req.vnsgUser!;
+    const result = await this.casesService.runTier1QaAudit(user.tenantId, caseId, user.userId);
+    return buildSuccessEnvelope(result);
+  }
+
+  @Post(':id/qa-decision')
+  @VnsgRoles('QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  public async qaDecision(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Param('id') caseId: string,
+    @Body() rawBody: unknown,
+  ) {
+    const parsed = QaDecisionSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Quyết định kiểm soát chất lượng không hợp lệ.',
+      );
+    }
+    const user = req.vnsgUser!;
+    const result = await this.casesService.submitQaTier2Decision(
+      user.tenantId,
+      caseId,
+      user.userId,
+      user.role,
+      parsed.data,
+    );
+    return buildSuccessEnvelope(result);
   }
 
   @Post(':id/transition')

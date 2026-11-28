@@ -1,13 +1,15 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
-  getChecklistTemplateForAsset,
-  VNSG_LEGAL_THRESHOLDS,
-} from '@valuos/valuation-rules';
-import type { VnsgChecklistStatus } from '@valuos/shared-types';
+  VNSG_STAGE_ORDER,
+  type ValuationMethodCode,
+  type VnsgAssetClass,
+  type VnsgCaseStage,
+  type VnsgChecklistStatus,
+} from '@valuos/shared-types';
 import {
   ArrowLeft,
   Lock,
@@ -18,7 +20,15 @@ import {
   Sparkles,
   ShieldCheck,
   MapPin,
+  Plus,
+  Printer,
+  QrCode,
+  Link2,
+  Calculator,
+  FileCheck2,
+  Award,
 } from 'lucide-react';
+import { AppShell } from '@/components/layout/app-shell';
 import { useRbac } from '@/hooks/use-rbac';
 import {
   DynamicWatermarkViewer,
@@ -28,536 +38,1574 @@ import {
   ComparableMap,
   type GisComparableCandidate,
 } from '@/components/gis/comparable-map';
+import { VnsgApiError, vnsgApiRequest } from '@/lib/api-client';
 
-interface WorkspaceChecklistItem {
+interface ChecklistItemRow {
   id: string;
   itemCode: string;
   itemName: string;
   isMandatory: boolean;
   allowDirectorWaiver: boolean;
   status: VnsgChecklistStatus;
-  ocrConfidence: number;
-  extractedFields: Record<string, string>;
-  waiverReason?: string;
+  ocrConfidenceScore?: string | number | null;
+  ocrExtractedJson?: Record<string, string> | null;
+  rejectionReason?: string | null;
+  waiverReason?: string | null;
 }
 
-interface CalcRow {
+interface FieldInspectionRow {
+  id: string;
+  latitude: string;
+  longitude: string;
+  gpsAccuracyMeters: string;
+  geoIntegrityWarning: boolean;
+  guideFullName: string;
+  inspectedAt: string;
+  fieldNotes?: string | null;
+  photosMetadataJson?: Array<{ angleCode?: string; watermarkApplied?: boolean }>;
+}
+
+interface ComparableRow {
   id: string;
   title: string;
-  rawUnitMillion: number;
-  locAdjPct: number;
-  timeAdjPct: number;
-  legalAdjPct: number;
+  addressText: string;
+  latitude: string;
+  longitude: string;
+  transactionPriceVnd: string;
+  areaOrUnit: string;
+  unitPriceVnd: string;
+  sourceType: string;
+  evidenceUrl?: string | null;
+  evidenceSurveyNote: string;
+  evidenceVerified: boolean;
 }
 
-const GIS_CANDIDATES: GisComparableCandidate[] = [
-  {
-    id: 'comp-1',
-    title: 'TSSS-01 • Nhà phố Nguyễn Đình Chiểu P.5 Q.3',
-    addressText: '182 Nguyễn Đình Chiểu, Q.3, TP.HCM',
-    latitude: 10.7745,
-    longitude: 106.6889,
-    distanceMeters: 420,
-    transactionPriceVnd: 24_500_000_000,
-    areaM2: 80,
-    evidenceVerified: true,
-    evidenceLabel: 'Đã kiểm chứng URL + Phiếu khảo sát',
-  },
-  {
-    id: 'comp-2',
-    title: 'TSSS-02 • Nhà phố Võ Văn Tần P.5 Q.3',
-    addressText: '215 Võ Văn Tần, Q.3, TP.HCM',
-    latitude: 10.7759,
-    longitude: 106.6871,
-    distanceMeters: 680,
-    transactionPriceVnd: 26_200_000_000,
-    areaM2: 85,
-    evidenceVerified: true,
-    evidenceLabel: 'Đã kiểm chứng Ảnh chụp + Công chứng',
-  },
-  {
-    id: 'comp-3',
-    title: 'TSSS-03 • Nhà phố Cách Mạng Tháng 8 Q.3',
-    addressText: '309 CMT8, Q.3, TP.HCM',
-    latitude: 10.7782,
-    longitude: 106.6848,
-    distanceMeters: 1120,
-    transactionPriceVnd: 22_800_000_000,
-    areaM2: 78,
-    evidenceVerified: true,
-    evidenceLabel: 'Đã kiểm chứng Phiếu khảo sát trực tiếp',
-  },
-];
+interface CalculationSheetRow {
+  id: string;
+  versionNo: number;
+  methodCode: string;
+  concludedUnitPriceVnd?: string | null;
+  concludedTotalValueVnd: string;
+  complianceAlertsJson?: Array<{ code: string; message: string; legalRef: string }>;
+  overrideJustification?: string | null;
+  isLocked: boolean;
+  lockedAt?: string | null;
+  outputResultJson?: Record<string, unknown>;
+}
 
-export default function SplitScreenCaseWorkspacePage() {
+interface CertificateRow {
+  id: string;
+  certificateNumber: string;
+  verificationCode: string;
+  qrEd25519Signature: string;
+  valuationDate: string;
+  issuedAt: string;
+  validUntil: string;
+  wormRetentionUntil: string;
+  concludedValueVnd: string;
+  pdfSha256: string;
+  status: string;
+}
+
+interface CaseDetailDto {
+  id: string;
+  caseCode: string;
+  assetClass: VnsgAssetClass;
+  assetName: string;
+  valuationPurpose: string;
+  valuationDate: string;
+  currentStage: VnsgCaseStage;
+  clientName: string;
+  assignedAppraiserId?: string | null;
+  finalConcludedValueVnd?: string | null;
+  slaState: string;
+  assetProfile?: { addressFull?: string | null } | null;
+  checklistItems: ChecklistItemRow[];
+  fieldInspections: FieldInspectionRow[];
+  comparableAssets: ComparableRow[];
+  calculationSheets: CalculationSheetRow[];
+  approvalLogs: Array<{
+    id: string;
+    actorRole: string;
+    qaTier: string;
+    action: string;
+    fromStage: string;
+    toStage: string;
+    comments?: string | null;
+    createdAt: string;
+  }>;
+  certificates: CertificateRow[];
+}
+
+interface LicenseOption {
+  id: string;
+  licenseNumber: string;
+  status: string;
+  validTo: string;
+  user?: { fullName: string };
+}
+
+interface QaAuditResult {
+  scorePct: number;
+  overallPassed: boolean;
+  checks: Array<{
+    code: string;
+    title: string;
+    passed: boolean;
+    detail: string;
+    legalRef: string;
+  }>;
+}
+
+interface AuditChainResult {
+  totalRecords: number;
+  records: Array<{
+    sequenceNo: number;
+    entityType: string;
+    action: string;
+    createdAtIso: string;
+    prevHash: string;
+    recordHash: string;
+  }>;
+}
+
+interface ReportPreviewDto {
+  generatedAtIso: string;
+  standardRef: string;
+  firm: { legalName: string; taxCode: string; mofCertificateNo: string };
+  caseInfo: {
+    caseCode: string;
+    assetClass: string;
+    assetName: string;
+    addressFull: string;
+    valuationPurpose: string;
+    valuationDate: string;
+    clientName: string;
+  };
+  checklistSummary: Array<{ itemCode: string; itemName: string; status: string; isMandatory: boolean }>;
+  fieldInspection: {
+    latitude: string;
+    longitude: string;
+    gpsAccuracyMeters: string;
+    guideFullName: string;
+    inspectedAt: string;
+    fieldNotes?: string | null;
+  } | null;
+  comparables: Array<{
+    title: string;
+    addressText: string;
+    transactionPriceVnd: string;
+    areaOrUnit: string;
+    unitPriceVnd: string;
+    evidenceVerified: boolean;
+  }>;
+  calculation: {
+    versionNo: number;
+    methodCode: string;
+    isLocked: boolean;
+    concludedUnitPriceVnd: string | null;
+    concludedTotalValueVnd: string;
+    overrideJustification: string | null;
+  } | null;
+  certificate: {
+    certificateNumber: string;
+    verificationCode: string;
+    validUntil: string;
+    wormRetentionUntil: string;
+    pdfSha256: string;
+  } | null;
+}
+
+const STAGE_LABELS: Record<VnsgCaseStage, string> = {
+  STAGE_1_INTAKE_CONTRACT: 'S1 Tiếp nhận',
+  STAGE_2_CHECKLIST_OCR: 'S2 Checklist',
+  STAGE_3_FIELD_SURVEY: 'S3 Khảo sát',
+  STAGE_4_MARKET_COMPDB: 'S4 GIS TSSS',
+  STAGE_5_CALCULATION_AUTODOC: 'S5 Tính giá',
+  STAGE_6_QA_SIGNING: 'S6 QA & Ký số',
+  STAGE_7_ARCHIVE_FLYWHEEL: 'S7 WORM 10Y',
+};
+
+export default function FullValuationCaseWorkspacePage() {
   const params = useParams<{ id: string }>();
-  const { user, canWaiveChecklist, canVerifyChecklist } = useRbac();
-  const reTemplate = getChecklistTemplateForAsset('REAL_ESTATE');
+  const caseId = params?.id ?? '';
+  const {
+    user,
+    canWaiveChecklist,
+    canVerifyChecklist,
+    canManageComparables,
+    canEvaluateCalculation,
+    canApproveTier2,
+    canSignCertificate,
+  } = useRbac();
 
-  const [activeTab, setActiveTab] = useState<'checklist' | 'gis' | 'calc' | 'qa'>('checklist');
-  const [selectedDocId, setSelectedDocId] = useState<string>('RE_MAND_01');
-  const [transitionBanner, setTransitionBanner] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const [detail, setDetail] = useState<CaseDetailDto | null>(null);
+  const [licenses, setLicenses] = useState<LicenseOption[]>([]);
+  const [auditChain, setAuditChain] = useState<AuditChainResult | null>(null);
+  const [qaAudit, setQaAudit] = useState<QaAuditResult | null>(null);
+  const [reportPreview, setReportPreview] = useState<ReportPreviewDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const [items, setItems] = useState<WorkspaceChecklistItem[]>(() =>
-    reTemplate.items.map((tpl, idx) => ({
-      id: tpl.code,
-      itemCode: tpl.code,
-      itemName: tpl.name,
-      isMandatory: tpl.is_mandatory,
-      allowDirectorWaiver: tpl.allow_director_waiver,
-      status: idx === 0 ? 'VERIFIED' : idx === 1 ? 'SUBMITTED' : 'PENDING',
-      ocrConfidence: idx === 0 ? 0.97 : 0.84,
-      extractedFields: (idx === 0
-        ? {
-            'Số phát hành': 'DA 654321',
-            'Số thửa / Tờ BĐ': 'Thửa 128 / Tờ 45',
-            'Diện tích đất': '82.0 m²',
-            'Mục đích sử dụng': 'Đất ở tại đô thị — Lâu dài',
-          }
-        : { 'Số CCCD': '079088001234', 'Chủ sở hữu': 'Nguyễn Văn An' }) as Record<string, string>,
-    })),
-  );
+  const [activeTab, setActiveTab] = useState<'checklist' | 'survey' | 'gis' | 'calc' | 'qa' | 'worm'>('checklist');
+  const [selectedDocId, setSelectedDocId] = useState<string>('');
 
-  const [selectedCompIds, setSelectedCompIds] = useState<string[]>(['comp-1', 'comp-2', 'comp-3']);
-  const [calcRows, setCalcRows] = useState<CalcRow[]>([
-    { id: 'comp-1', title: 'TSSS-01 (Nguyễn Đình Chiểu)', rawUnitMillion: 306.25, locAdjPct: 3, timeAdjPct: -2, legalAdjPct: 0 },
-    { id: 'comp-2', title: 'TSSS-02 (Võ Văn Tần)', rawUnitMillion: 308.24, locAdjPct: -4, timeAdjPct: 2, legalAdjPct: 0 },
-    { id: 'comp-3', title: 'TSSS-03 (CMT8)', rawUnitMillion: 292.31, locAdjPct: 6, timeAdjPct: -1, legalAdjPct: 2 },
+  // Checklist waiver / reject modal inline inputs
+  const [waiverReason, setWaiverReason] = useState('');
+  const [waiverMfa, setWaiverMfa] = useState('');
+
+  // Add Comparable (Stage 4 TT 31)
+  const [compTitle, setCompTitle] = useState('');
+  const [compAddress, setCompAddress] = useState('');
+  const [compLat, setCompLat] = useState('10.7755');
+  const [compLng, setCompLng] = useState('106.6885');
+  const [compPrice, setCompPrice] = useState('24500000000');
+  const [compArea, setCompArea] = useState('80');
+  const [compSourceType, setCompSourceType] = useState<'DIRECT_SURVEY' | 'LISTING_PORTAL' | 'NOTARY_RECORD' | 'AUCTION'>('DIRECT_SURVEY');
+  const [compEvidenceUrl, setCompEvidenceUrl] = useState('https://batdongsan.com.vn/evidence-demo');
+  const [compSurveyNote, setCompSurveyNote] = useState('Đã xác minh trực tiếp giao dịch và đối chiếu diện tích thực tế.');
+
+  // Multi-method Decimal Calculation Engine (Stage 5)
+  const [methodCode, setMethodCode] = useState<ValuationMethodCode>('COMPARISON_RE_TT42');
+  const [subjectArea, setSubjectArea] = useState('82');
+  const [compRowsInput, setCompRowsInput] = useState([
+    { id: 'c1', title: 'TSSS-01', rawUnitPriceVnd: 306_250_000, locationAdjPct: 3, timeAdjPct: -2, legalAdjPct: 0, physicalAdjPct: 0, weight: 1 },
+    { id: 'c2', title: 'TSSS-02', rawUnitPriceVnd: 308_240_000, locationAdjPct: -4, timeAdjPct: 2, legalAdjPct: 0, physicalAdjPct: 0, weight: 1 },
+    { id: 'c3', title: 'TSSS-03', rawUnitPriceVnd: 292_310_000, locationAdjPct: 6, timeAdjPct: -1, legalAdjPct: 2, physicalAdjPct: 0, weight: 1 },
   ]);
+  const [costRcn, setCostRcn] = useState('12000000000');
+  const [costPhyDep, setCostPhyDep] = useState('22');
+  const [costFuncObs, setCostFuncObs] = useState('5');
+  const [costEconObs, setCostEconObs] = useState('0');
+  const [costLand, setCostLand] = useState('0');
+  const [dcfCashflows, setDcfCashflows] = useState('8000000000,9500000000,11200000000,12800000000,14500000000');
+  const [dcfWacc, setDcfWacc] = useState('12.5');
+  const [dcfGrowth, setDcfGrowth] = useState('3.5');
+  const [dcfCash, setDcfCash] = useState('5000000000');
+  const [dcfDebt, setDcfDebt] = useState('12000000000');
+  const [dcfSharePct, setDcfSharePct] = useState('35');
+  const [royaltyRevs, setRoyaltyRevs] = useState('30000000000,36000000000,42000000000,48000000000,54000000000');
+  const [royaltyRate, setRoyaltyRate] = useState('4.5');
+  const [royaltyTax, setRoyaltyTax] = useState('20');
+  const [royaltyDisc, setRoyaltyDisc] = useState('13');
   const [overrideJustification, setOverrideJustification] = useState('');
 
-  const blockingMandatoryItems = useMemo(
+  // QA Tier 2 & Certificate Tier 3 (Stage 6)
+  const [qaComments, setQaComments] = useState('Đã rà soát hồ sơ pháp lý, TSSS TT 31 và bảng tính Decimal — đạt chuẩn.');
+  const [returnStage, setReturnStage] = useState<VnsgCaseStage>('STAGE_5_CALCULATION_AUTODOC');
+  const [selectedLicenseId, setSelectedLicenseId] = useState('');
+  const [certValidUntil, setCertValidUntil] = useState('');
+  const [certMfaTotp, setCertMfaTotp] = useState('');
+  const [certMasked, setCertMasked] = useState(true);
+
+  const loadWorkspace = useCallback(async () => {
+    if (!caseId) return;
+    setLoading(true);
+    try {
+      const [caseRes, licenseRes, chainRes] = await Promise.all([
+        vnsgApiRequest<CaseDetailDto>(`/cases/${caseId}`),
+        vnsgApiRequest<LicenseOption[]>('/governance/licenses').catch(() => []),
+        vnsgApiRequest<AuditChainResult>(`/cases/${caseId}/audit-chain`).catch(() => null),
+      ]);
+      setDetail(caseRes);
+      setLicenses(licenseRes);
+      setAuditChain(chainRes);
+      if (caseRes.checklistItems[0] && !selectedDocId) {
+        setSelectedDocId(caseRes.checklistItems[0].id);
+      }
+      if (licenseRes[0] && !selectedLicenseId) {
+        setSelectedLicenseId(licenseRes[0].id);
+      }
+      if (caseRes.valuationDate && !certValidUntil) {
+        const d = new Date(caseRes.valuationDate);
+        d.setUTCMonth(d.getUTCMonth() + 6);
+        setCertValidUntil(d.toISOString().slice(0, 10));
+      }
+      // Auto-select default statutory method matching asset class
+      if (caseRes.assetClass === 'MACHINERY' || caseRes.assetClass === 'VEHICLE') {
+        setMethodCode('COST_REPLACEMENT_TT32');
+      } else if (caseRes.assetClass === 'ENTERPRISE') {
+        setMethodCode('DCF_NAV_ENTERPRISE_TT36');
+      } else if (caseRes.assetClass === 'INTANGIBLE') {
+        setMethodCode('ROYALTY_INTANGIBLE_TT37');
+      } else {
+        setMethodCode('COMPARISON_RE_TT42');
+      }
+      if (caseRes.comparableAssets.length >= 3) {
+        setCompRowsInput(
+          caseRes.comparableAssets.slice(0, 5).map((c) => ({
+            id: c.id,
+            title: c.title,
+            rawUnitPriceVnd: Number(c.unitPriceVnd),
+            locationAdjPct: 0,
+            timeAdjPct: 0,
+            legalAdjPct: 0,
+            physicalAdjPct: 0,
+            weight: 1,
+          })),
+        );
+      }
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof VnsgApiError ? err.message : 'Không thể tải dữ liệu hồ sơ thẩm định giá.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [caseId, selectedDocId, selectedLicenseId, certValidUntil]);
+
+  useEffect(() => {
+    if (!user) return;
+    void loadWorkspace();
+  }, [user, loadWorkspace]);
+
+  const currentStageIndex = detail ? VNSG_STAGE_ORDER.indexOf(detail.currentStage) : 0;
+  const nextStage =
+    detail && currentStageIndex >= 0 && currentStageIndex < VNSG_STAGE_ORDER.length - 1
+      ? VNSG_STAGE_ORDER[currentStageIndex + 1]
+      : null;
+
+  const blockingMandatory = useMemo(
     () =>
-      items.filter(
+      (detail?.checklistItems ?? []).filter(
         (i) => i.isMandatory && i.status !== 'VERIFIED' && i.status !== 'WAIVED_BY_DIRECTOR',
       ),
-    [items],
+    [detail],
   );
 
-  const calcEvaluation = useMemo(() => {
-    const maxGrossLimit = Number(VNSG_LEGAL_THRESHOLDS.comparison_thresholds_tt32_tt42.max_gross_adjustment_ratio) * 100;
-    const maxNetLimit = Number(VNSG_LEGAL_THRESHOLDS.comparison_thresholds_tt32_tt42.max_net_adjustment_ratio) * 100;
+  const gisCandidates: GisComparableCandidate[] = useMemo(
+    () =>
+      (detail?.comparableAssets ?? []).map((c) => ({
+        id: c.id,
+        title: c.title,
+        addressText: c.addressText,
+        latitude: Number(c.latitude),
+        longitude: Number(c.longitude),
+        distanceMeters: 500,
+        transactionPriceVnd: Number(c.transactionPriceVnd),
+        areaM2: Number(c.areaOrUnit),
+        evidenceVerified: c.evidenceVerified,
+        evidenceLabel: c.evidenceUrl ? 'Có URL + Ghi chú khảo sát' : 'Phiếu khảo sát trực tiếp',
+      })),
+    [detail],
+  );
 
-    const evaluated = calcRows.map((row) => {
-      const grossPct = Math.abs(row.locAdjPct) + Math.abs(row.timeAdjPct) + Math.abs(row.legalAdjPct);
-      const netPct = row.locAdjPct + row.timeAdjPct + row.legalAdjPct;
-      const indicatedUnit = Number((row.rawUnitMillion * (1 + netPct / 100)).toFixed(2));
-      const grossAlert = grossPct > maxGrossLimit;
-      const netAlert = Math.abs(netPct) > maxNetLimit;
-      return { ...row, grossPct, netPct, indicatedUnit, grossAlert, netAlert };
-    });
+  const activeChecklistItem =
+    detail?.checklistItems.find((i) => i.id === selectedDocId) ?? detail?.checklistItems[0] ?? null;
 
-    const avgIndicated =
-      evaluated.reduce((sum, r) => sum + r.indicatedUnit, 0) / Math.max(1, evaluated.length);
-    const totalBillion = Number(((avgIndicated * 82) / 1000).toFixed(3));
-    const hasAlerts = evaluated.some((r) => r.grossAlert || r.netAlert);
-
-    return { evaluated, avgIndicated: Number(avgIndicated.toFixed(2)), totalBillion, hasAlerts };
-  }, [calcRows]);
-
-  const activeChecklistItem = items.find((i) => i.id === selectedDocId) ?? null;
   const watermarkDocument: WatermarkDocumentItem | null = activeChecklistItem
     ? {
         id: activeChecklistItem.id,
         itemCode: activeChecklistItem.itemCode,
         title: activeChecklistItem.itemName,
-        mimeType: 'application/pdf • AES-256-GCM',
-        previewSummary: `Chứng từ hồ sơ ${params?.id ?? 'VNSG-2026-0001'} được bảo vệ bởi VNSG-Shield Core. Trạng thái hiện tại: ${activeChecklistItem.status}. Độ tin cậy OCR: ${Math.round(activeChecklistItem.ocrConfidence * 100)}%.`,
-        extractedFields: activeChecklistItem.extractedFields,
+        mimeType: 'Hồ sơ Pháp lý • AES-256-GCM',
+        previewSummary: `Hồ sơ ${detail?.caseCode} (${detail?.assetName}). Trạng thái: ${activeChecklistItem.status}.`,
+        extractedFields: activeChecklistItem.ocrExtractedJson ?? {
+          'Mã hồ sơ': detail?.caseCode ?? '',
+          'Nhóm tài sản': detail?.assetClass ?? '',
+          'Khách hàng': detail?.clientName ?? '',
+        },
       }
     : null;
 
-  function updateItemStatus(id: string, nextStatus: VnsgChecklistStatus) {
-    setTransitionBanner(null);
-    setItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        if (nextStatus === 'WAIVED_BY_DIRECTOR' && !item.allowDirectorWaiver) {
-          setTransitionBanner({
-            type: 'error',
-            text: `NON_WAIVABLE_STATUTORY_DOCUMENT: Tài liệu pháp lý cốt lõi "${item.itemName}" không được phép miễn trừ.`,
-          });
-          return item;
-        }
-        return {
-          ...item,
-          status: nextStatus,
-          ...(nextStatus === 'WAIVED_BY_DIRECTOR'
-            ? { waiverReason: 'Giám đốc miễn trừ kèm MFA TOTP & ghi chuỗi Audit SHA-256' }
-            : {}),
-        };
-      }),
-    );
+  async function runAction(key: string, fn: () => Promise<void>) {
+    setBanner(null);
+    setBusyAction(key);
+    try {
+      await fn();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof VnsgApiError ? `${err.code}: ${err.message}` : 'Thao tác thất bại.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
   }
 
-  function handleAdvanceStage() {
-    if (blockingMandatoryItems.length > 0) {
-      setTransitionBanner({
-        type: 'error',
-        text: `CHECKLIST_HARD_GATE_BLOCKED: Còn ${blockingMandatoryItems.length} tài liệu bắt buộc chưa đạt VERIFIED (${blockingMandatoryItems.map((b) => b.itemCode).join(', ')}).`,
+  async function handleChecklistUpdate(itemId: string, status: VnsgChecklistStatus) {
+    await runAction(`cl-${itemId}`, async () => {
+      await vnsgApiRequest(`/checklists/${itemId}`, {
+        method: 'PATCH',
+        body: {
+          status,
+          ...(status === 'REJECTED' ? { rejectionReason: 'Tài liệu mờ/chưa đầy đủ thông tin pháp lý — đề nghị bổ sung.' } : {}),
+          ...(status === 'WAIVED_BY_DIRECTOR'
+            ? {
+                waiverReason: waiverReason.trim(),
+                mfaTotpCode: waiverMfa.trim(),
+              }
+            : {}),
+        },
       });
-      return;
-    }
-    setTransitionBanner({
-      type: 'success',
-      text: 'Đạt 100% Hard Gate Stage 2! Hồ sơ đã mở khóa chuyển sang Stage 3 (Khảo sát hiện trường PWA) và ghi nhận vào vnsg_audit_hash_chain.',
+      setBanner({ type: 'success', text: `Đã cập nhật hạng mục checklist sang ${status} và neo Audit SHA-256.` });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleAdvanceStage() {
+    if (!nextStage || !detail) return;
+    await runAction('advance-stage', async () => {
+      await vnsgApiRequest(`/cases/${detail.id}/transition`, {
+        method: 'POST',
+        body: {
+          targetStage: nextStage,
+          notes: `Chuyển bước tự động sang ${STAGE_LABELS[nextStage]}`,
+          ...(overrideJustification.trim().length >= 50
+            ? { overrideJustification: overrideJustification.trim() }
+            : {}),
+        },
+      });
+      setBanner({
+        type: 'success',
+        text: `Vượt Hard Gate thành công! Hồ sơ đã chuyển sang ${STAGE_LABELS[nextStage]}.`,
+      });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleAddComparable(e: FormEvent) {
+    e.preventDefault();
+    if (!detail) return;
+    await runAction('add-comp', async () => {
+      await vnsgApiRequest('/comparables', {
+        method: 'POST',
+        body: {
+          caseId: detail.id,
+          assetClass: detail.assetClass,
+          title: compTitle.trim(),
+          addressText: compAddress.trim(),
+          latitude: Number(compLat),
+          longitude: Number(compLng),
+          transactionPriceVnd: compPrice.trim(),
+          areaOrUnit: compArea.trim(),
+          sourceType: compSourceType,
+          evidenceUrl: compEvidenceUrl.trim() || undefined,
+          evidenceSurveyNote: compSurveyNote.trim(),
+          contactVerifiedAt: new Date().toISOString(),
+          adjustments: [],
+        },
+      });
+      setCompTitle('');
+      setCompAddress('');
+      setBanner({
+        type: 'success',
+        text: 'Đã lưu Tài sản so sánh có bằng chứng TT 31/2024 và cập nhật tọa độ PostGIS!',
+      });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleEvaluateDecimal(e: FormEvent) {
+    e.preventDefault();
+    if (!detail) return;
+    await runAction('calc-eval', async () => {
+      const payload: Record<string, unknown> = {
+        caseId: detail.id,
+        methodCode,
+        subjectAreaOrUnit: Number(subjectArea) || 1,
+        overrideJustification: overrideJustification.trim() || undefined,
+      };
+      if (methodCode === 'COMPARISON_RE_TT42') {
+        payload.comparisonRows = compRowsInput;
+      } else if (methodCode === 'COST_REPLACEMENT_TT32') {
+        payload.costInput = {
+          replacementCostNewVnd: Number(costRcn),
+          physicalDepreciationPct: Number(costPhyDep),
+          functionalObsolescencePct: Number(costFuncObs),
+          economicObsolescencePct: Number(costEconObs),
+          landValueVnd: Number(costLand),
+        };
+      } else if (methodCode === 'DCF_NAV_ENTERPRISE_TT36') {
+        payload.dcfInput = {
+          projectedFcffVnd: dcfCashflows.split(',').map((s) => Number(s.trim())).filter(Number.isFinite),
+          waccPct: Number(dcfWacc),
+          terminalGrowthPct: Number(dcfGrowth),
+          cashAndEquivalentsVnd: Number(dcfCash),
+          totalInterestBearingDebtVnd: Number(dcfDebt),
+          ownershipSharePct: Number(dcfSharePct),
+        };
+      } else {
+        payload.royaltyInput = {
+          projectedRevenueVnd: royaltyRevs.split(',').map((s) => Number(s.trim())).filter(Number.isFinite),
+          royaltyRatePct: Number(royaltyRate),
+          corporateTaxRatePct: Number(royaltyTax),
+          discountRatePct: Number(royaltyDisc),
+        };
+      }
+
+      const res = await vnsgApiRequest<{ sheet: CalculationSheetRow; alerts: Array<{ message: string }> }>(
+        '/calculations/evaluate',
+        { method: 'POST', body: payload },
+      );
+      setBanner({
+        type: 'success',
+        text: `Đã tính toán Decimal thành công (Phiên bản v${res.sheet.versionNo}): ${Number(res.sheet.concludedTotalValueVnd).toLocaleString('vi-VN')} VNĐ (${res.alerts.length} cảnh báo ngưỡng).`,
+      });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleLockSheet(sheetId: string) {
+    await runAction(`lock-${sheetId}`, async () => {
+      await vnsgApiRequest(`/calculations/${sheetId}/lock`, {
+        method: 'POST',
+        body: { overrideJustification: overrideJustification.trim() || undefined },
+      });
+      setBanner({
+        type: 'success',
+        text: 'Đã CHỐT Bảng tính No-Excel! Giá trị kết luận đã được kế thừa sang Báo cáo & Chứng thư.',
+      });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleRunTier1Audit() {
+    if (!detail) return;
+    await runAction('qa-audit', async () => {
+      const res = await vnsgApiRequest<QaAuditResult>(`/cases/${detail.id}/qa-audit`, {
+        method: 'POST',
+      });
+      setQaAudit(res);
+      setBanner({
+        type: res.overallPassed ? 'success' : 'error',
+        text: `Kiểm định Tầng 1 hoàn tất: Đạt ${res.scorePct}% (${res.checks.filter((c) => c.passed).length}/${res.checks.length} tiêu chí pháp lý).`,
+      });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleQaTier2(decision: 'APPROVE_TIER2' | 'RETURN_FOR_REVISION') {
+    if (!detail) return;
+    await runAction('qa-tier2', async () => {
+      await vnsgApiRequest(`/cases/${detail.id}/qa-decision`, {
+        method: 'POST',
+        body: {
+          decision,
+          returnToStage: decision === 'RETURN_FOR_REVISION' ? returnStage : undefined,
+          comments: qaComments.trim(),
+          findings: decision === 'RETURN_FOR_REVISION' ? ['Cần rà soát lại thông số và bổ sung hồ sơ'] : [],
+        },
+      });
+      setBanner({
+        type: 'success',
+        text:
+          decision === 'APPROVE_TIER2'
+            ? 'Đã duyệt QA Tầng 2 độc lập (SoD Verified)! Hồ sơ sẵn sàng ký số Chứng thư Tầng 3.'
+            : `Đã trả hồ sơ về ${STAGE_LABELS[returnStage]} để chỉnh sửa.`,
+      });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleIssueCertificate(e: FormEvent) {
+    e.preventDefault();
+    if (!detail) return;
+    await runAction('issue-cert', async () => {
+      const res = await vnsgApiRequest<{
+        certificate: CertificateRow;
+        publicVerifyUrl: string;
+      }>('/certificates/issue', {
+        method: 'POST',
+        body: {
+          caseId: detail.id,
+          appraiserLicenseId: selectedLicenseId,
+          validUntilIso: new Date(`${certValidUntil}T00:00:00.000Z`).toISOString(),
+          directorMfaTotp: certMfaTotp.trim(),
+          digitalSignatureHash: `SIG-${detail.caseCode}-${Date.now()}-${'a'.repeat(32)}`.slice(0, 64),
+          publicDisplayMasked: certMasked,
+        },
+      });
+      setBanner({
+        type: 'success',
+        text: `PHÁT HÀNH CHỨNG THƯ THÀNH CÔNG! Số: ${res.certificate.certificateNumber} • Mã QR: ${res.certificate.verificationCode}`,
+      });
+      await loadWorkspace();
+    });
+  }
+
+  async function handleLoadReportPreview() {
+    if (!detail) return;
+    await runAction('report-preview', async () => {
+      const preview = await vnsgApiRequest<ReportPreviewDto>(`/cases/${detail.id}/report-preview`);
+      setReportPreview(preview);
     });
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--vnsg-bg-canvas)]">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--vnsg-border-default)] bg-white px-5 py-3">
-        <div className="flex items-center gap-3">
+    <AppShell
+      requireAuth
+      title={detail ? `${detail.caseCode} — ${detail.assetName}` : 'Không gian Hồ sơ Thẩm định giá'}
+      subtitle={detail ? `${detail.assetClass} • ${detail.clientName} • ${STAGE_LABELS[detail.currentStage]}` : 'Đang tải hồ sơ...'}
+      headerAction={
+        <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/dashboard"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--vnsg-border-strong)] px-2.5 py-1.5 text-xs font-semibold text-[var(--vnsg-text-secondary)] hover:bg-[var(--vnsg-bg-subtle)]"
+            href="/cases"
+            className="vnsg-glass-pill inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-bold text-slate-700"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Kanban
           </Link>
-          <div>
-            <p className="font-mono text-xs font-bold text-[var(--vnsg-brand-primary)]">
-              VNSG-2026-0001 • REAL_ESTATE (TT 42/2024)
-            </p>
-            <h1 className="text-sm font-bold text-[var(--vnsg-text-primary)]">
-              Split-Screen Valuation Workspace — Nhà phố 82 m² Quận 3
-            </h1>
-          </div>
+          {detail && (
+            <Link
+              href={`/survey/${detail.id}`}
+              className="vnsg-glass-pill inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-bold text-[#2f6fed]"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Khảo sát PWA
+            </Link>
+          )}
+          {nextStage && (
+            <button
+              type="button"
+              disabled={busyAction === 'advance-stage'}
+              onClick={() => void handleAdvanceStage()}
+              className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold disabled:opacity-60"
+            >
+              {blockingMandatory.length > 0 && detail?.currentStage === 'STAGE_2_CHECKLIST_OCR' ? (
+                <Lock className="h-3.5 w-3.5" />
+              ) : (
+                <Unlock className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {busyAction === 'advance-stage'
+                  ? 'Đang kiểm tra Hard Gate...'
+                  : `Chuyển sang ${STAGE_LABELS[nextStage]}`}
+              </span>
+            </button>
+          )}
         </div>
-
-        <div className="flex items-center gap-2.5">
-          <Link
-            href={`/survey/${params?.id ?? 'case-re-001'}`}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--vnsg-border-strong)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--vnsg-text-primary)] hover:bg-[var(--vnsg-bg-subtle)]"
-          >
-            <MapPin className="h-3.5 w-3.5 text-[var(--vnsg-brand-accent)]" />
-            Mở Khảo sát PWA
-          </Link>
-          <button
-            type="button"
-            onClick={handleAdvanceStage}
-            disabled={blockingMandatoryItems.length > 0}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold text-white transition-colors ${
-              blockingMandatoryItems.length > 0
-                ? 'cursor-not-allowed bg-slate-400'
-                : 'bg-[var(--vnsg-brand-primary)] hover:bg-[var(--vnsg-brand-primary-hover)]'
-            }`}
-          >
-            {blockingMandatoryItems.length > 0 ? (
-              <Lock className="h-3.5 w-3.5" />
-            ) : (
-              <Unlock className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {blockingMandatoryItems.length > 0
-                ? `Khóa chuyển bước (thiếu ${blockingMandatoryItems.length} mục bắt buộc)`
-                : 'Chuyển sang Stage 3: Khảo sát hiện trường'}
-            </span>
-          </button>
+      }
+    >
+      {loading || !detail ? (
+        <div className="vnsg-glass-card rounded-3xl p-10 text-center text-sm font-semibold text-slate-500">
+          {loading ? 'Đang tải hồ sơ thẩm định giá...' : 'Không tìm thấy hồ sơ.'}
         </div>
-      </header>
-
-      {transitionBanner && (
-        <div
-          className={`mx-5 mt-3 rounded-lg border px-4 py-2.5 text-xs font-semibold ${
-            transitionBanner.type === 'error'
-              ? 'border-[var(--vnsg-sla-breach-border)] bg-[var(--vnsg-sla-breach-bg)] text-[var(--vnsg-sla-breach-text)]'
-              : 'border-[var(--vnsg-sla-ok-border)] bg-[var(--vnsg-sla-ok-bg)] text-[var(--vnsg-sla-ok-text)]'
-          }`}
-        >
-          {transitionBanner.text}
-        </div>
-      )}
-
-      <main className="grid flex-1 grid-cols-1 gap-4 p-5 xl:grid-cols-12">
-        {/* Nửa trái (5 cols): Trình xem tài liệu có Dynamic Watermark */}
-        <div className="xl:col-span-5">
-          <DynamicWatermarkViewer
-            document={watermarkDocument}
-            viewerUserId={user?.id ?? 'guest'}
-            viewerIp={user?.clientIp ?? '127.0.0.1'}
-          />
-        </div>
-
-        {/* Nửa phải (7 cols): Dynamic Checklist + GIS Map + No-Excel Calc + AI Copilot */}
-        <section className="flex flex-col rounded-xl border border-[var(--vnsg-border-default)] bg-white shadow-[var(--vnsg-shadow-card)] xl:col-span-7">
-          <div className="flex flex-wrap border-b border-[var(--vnsg-border-default)] bg-[var(--vnsg-bg-subtle)] px-2 pt-2 text-xs font-bold">
-            {[
-              { id: 'checklist', label: `Checklist Động (${items.length - blockingMandatoryItems.length}/${items.length})` },
-              { id: 'gis', label: `Bản đồ TSSS (${selectedCompIds.length}/3 TT31)` },
-              { id: 'calc', label: 'Bảng tính No-Excel (Decimal)' },
-              { id: 'qa', label: 'AI Copilot & 3-Tier QA' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                className={`rounded-t-lg px-4 py-2.5 ${
-                  activeTab === tab.id
-                    ? 'border border-b-0 border-[var(--vnsg-border-default)] bg-white text-[var(--vnsg-brand-primary)]'
-                    : 'text-[var(--vnsg-text-muted)] hover:text-[var(--vnsg-text-primary)]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 p-4">
-            {activeTab === 'checklist' && (
-              <div className="space-y-2.5">
-                {blockingMandatoryItems.length > 0 && (
-                  <div className="rounded-lg border border-[var(--vnsg-legal-lock-text)]/30 bg-[var(--vnsg-legal-lock-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--vnsg-legal-lock-text)]">
-                    Hard Gate Stage 2 đang khóa: Còn {blockingMandatoryItems.length} tài liệu bắt buộc chưa đạt VERIFIED ({blockingMandatoryItems.map((b) => b.itemCode).join(', ')}).
+      ) : (
+        <div className="space-y-4">
+          {/* 7-Stage Stepper Progress Strip */}
+          <div className="no-print vnsg-glass-card grid grid-cols-2 gap-2 rounded-2xl p-3 sm:grid-cols-4 lg:grid-cols-7">
+            {VNSG_STAGE_ORDER.map((stage, idx) => {
+              const isDone = idx < currentStageIndex;
+              const isCurrent = idx === currentStageIndex;
+              return (
+                <div
+                  key={stage}
+                  className={`rounded-xl border px-3 py-2 text-[11px] font-bold transition ${
+                    isCurrent
+                      ? 'border-[#2f6fed] bg-blue-50/90 text-[#2f6fed] shadow-sm'
+                      : isDone
+                        ? 'border-emerald-200 bg-emerald-50/80 text-emerald-700'
+                        : 'border-white/80 bg-white/50 text-slate-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span>{STAGE_LABELS[stage]}</span>
+                    {isDone && <CheckCircle2 className="h-3.5 w-3.5" />}
                   </div>
-                )}
+                </div>
+              );
+            })}
+          </div>
 
-                {items.map((item) => {
-                  const needsOcrReview = item.ocrConfidence < VNSG_LEGAL_THRESHOLDS.statutory_guardrails.ocr_manual_review_confidence_threshold;
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => setSelectedDocId(item.id)}
-                      className={`cursor-pointer rounded-lg border p-3 transition-colors ${
-                        selectedDocId === item.id
-                          ? 'border-[var(--vnsg-brand-primary)] bg-[var(--vnsg-shield-badge-bg)]/50'
-                          : 'border-[var(--vnsg-border-default)] bg-white hover:bg-[var(--vnsg-bg-canvas)]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-[11px] font-bold text-[var(--vnsg-brand-primary)]">
-                              {item.itemCode}
-                            </span>
-                            {item.isMandatory ? (
-                              <span className="rounded bg-[var(--vnsg-legal-lock-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--vnsg-legal-lock-text)]">
-                                BẮT BUỘC
-                              </span>
-                            ) : (
-                              <span className="rounded bg-[var(--vnsg-bg-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--vnsg-text-muted)]">
-                                ĐIỀU KIỆN
-                              </span>
-                            )}
-                            {needsOcrReview && (
-                              <span className="rounded bg-[var(--vnsg-ocr-review-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--vnsg-ocr-review-text)]">
-                                OCR {Math.round(item.ocrConfidence * 100)}% — Cần đối chiếu
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-1 text-xs font-semibold text-[var(--vnsg-text-primary)]">
-                            {item.itemName}
-                          </p>
-                        </div>
+          {banner && (
+            <div
+              className={`no-print rounded-2xl border px-4 py-3 text-xs font-bold ${
+                banner.type === 'error'
+                  ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              {banner.text}
+            </div>
+          )}
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full border border-[var(--vnsg-border-strong)] bg-white px-2.5 py-0.5 font-mono text-[10px] font-bold">
-                            {item.status}
-                          </span>
-                          {canVerifyChecklist && item.status !== 'VERIFIED' && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                updateItemStatus(item.id, 'VERIFIED');
-                              }}
-                              className="inline-flex items-center gap-1 rounded bg-[var(--vnsg-sla-ok-text)] px-2 py-1 text-[11px] font-semibold text-white"
-                            >
-                              <CheckCircle2 className="h-3 w-3" /> Duyệt
-                            </button>
-                          )}
-                          {canVerifyChecklist && item.status !== 'REJECTED' && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                updateItemStatus(item.id, 'REJECTED');
-                              }}
-                              className="inline-flex items-center gap-1 rounded bg-[#B91C1C] px-2 py-1 text-[11px] font-semibold text-white"
-                            >
-                              <XCircle className="h-3 w-3" /> Từ chối
-                            </button>
-                          )}
-                          {canWaiveChecklist && item.allowDirectorWaiver && item.status !== 'WAIVED_BY_DIRECTOR' && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                updateItemStatus(item.id, 'WAIVED_BY_DIRECTOR');
-                              }}
-                              className="rounded border border-[var(--vnsg-sla-warn-border)] bg-[var(--vnsg-sla-warn-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--vnsg-sla-warn-text)]"
-                            >
-                              Miễn trừ GĐ
-                            </button>
-                          )}
+          {/* Split-Screen Main Grid */}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+            {/* Left 4 cols: Dynamic Watermark Viewer */}
+            <div className="no-print xl:col-span-4">
+              <DynamicWatermarkViewer
+                document={watermarkDocument}
+                viewerUserId={user?.email ?? 'auth-user'}
+                viewerIp={user?.tenantCode ?? 'VNSG'}
+              />
+            </div>
+
+            {/* Right 8 cols: 6 Operational Valuation Tabs */}
+            <section className="vnsg-glass-card flex flex-col overflow-hidden rounded-[24px] xl:col-span-8">
+              <div className="no-print flex flex-wrap gap-1 border-b border-white/80 bg-white/50 p-2 text-xs font-bold">
+                {[
+                  { id: 'checklist', label: `Checklist (${detail.checklistItems.length - blockingMandatory.length}/${detail.checklistItems.length})` },
+                  { id: 'survey', label: `Khảo sát (${detail.fieldInspections.length})` },
+                  { id: 'gis', label: `TSSS & GIS (${detail.comparableAssets.length}/3)` },
+                  { id: 'calc', label: `Bảng tính Decimal (${detail.calculationSheets.length})` },
+                  { id: 'qa', label: `QA 3 Tầng & Ký số (${detail.certificates.length})` },
+                  { id: 'worm', label: `WORM & Audit (${auditChain?.totalRecords ?? 0})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                    className={`rounded-xl px-3 py-2 transition ${
+                      activeTab === tab.id
+                        ? 'vnsg-cobalt-btn'
+                        : 'text-slate-600 hover:bg-white/80 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 p-4 sm:p-5">
+                {/* TAB 1: DYNAMIC CHECKLIST & OCR */}
+                {activeTab === 'checklist' && (
+                  <div className="space-y-3">
+                    {canWaiveChecklist && (
+                      <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-3 text-xs">
+                        <p className="font-bold text-amber-900">
+                          Thông số Miễn trừ Giám đốc (chỉ áp dụng tài liệu có điều kiện, kèm MFA TOTP):
+                        </p>
+                        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <input
+                            value={waiverReason}
+                            onChange={(e) => setWaiverReason(e.target.value)}
+                            placeholder="Lý do miễn trừ (≥ 15 ký tự)..."
+                            className="vnsg-glass-input rounded-xl px-3 py-1.5 text-xs sm:col-span-2"
+                          />
+                          <input
+                            value={waiverMfa}
+                            onChange={(e) => setWaiverMfa(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                            placeholder="Mã MFA 6 số"
+                            className="vnsg-glass-input rounded-xl px-3 py-1.5 font-mono text-xs"
+                          />
                         </div>
                       </div>
+                    )}
+
+                    {detail.checklistItems.map((item) => (
+                      <div
+                        key={item.id}
+                        onClick={() => setSelectedDocId(item.id)}
+                        className={`cursor-pointer rounded-2xl border p-3.5 transition ${
+                          selectedDocId === item.id
+                            ? 'border-[#2f6fed] bg-blue-50/70'
+                            : 'border-white/90 bg-white/75 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-xs font-extrabold text-[#2f6fed]">
+                                {item.itemCode}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  item.isMandatory
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {item.isMandatory ? 'BẮT BUỘC' : 'ĐIỀU KIỆN'}
+                              </span>
+                              <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                                {item.status}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs font-bold text-slate-900">{item.itemName}</p>
+                            {item.waiverReason && (
+                              <p className="mt-1 text-[11px] text-amber-800">Miễn trừ: {item.waiverReason}</p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {canVerifyChecklist && item.status !== 'VERIFIED' && (
+                              <button
+                                type="button"
+                                disabled={busyAction === `cl-${item.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleChecklistUpdate(item.id, 'VERIFIED');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                              >
+                                <CheckCircle2 className="h-3 w-3" /> Duyệt
+                              </button>
+                            )}
+                            {canVerifyChecklist && item.status !== 'REJECTED' && (
+                              <button
+                                type="button"
+                                disabled={busyAction === `cl-${item.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleChecklistUpdate(item.id, 'REJECTED');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                              >
+                                <XCircle className="h-3 w-3" /> Từ chối
+                              </button>
+                            )}
+                            {canWaiveChecklist && item.allowDirectorWaiver && item.status !== 'WAIVED_BY_DIRECTOR' && (
+                              <button
+                                type="button"
+                                disabled={busyAction === `cl-${item.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleChecklistUpdate(item.id, 'WAIVED_BY_DIRECTOR');
+                                }}
+                                className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-900"
+                              >
+                                Miễn trừ GĐ
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* TAB 2: FIELD SURVEY (STAGE 3) */}
+                {activeTab === 'survey' && (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-blue-50/80 p-4">
+                      <div>
+                        <p className="text-sm font-extrabold text-slate-900">
+                          Khảo sát Hiện trường Offline-first (Stage 3)
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Yêu cầu tọa độ WGS84 GPS, tối thiểu 03 ảnh có Watermark GPS/UTC và chữ ký
+                          người dẫn khảo sát.
+                        </p>
+                      </div>
+                      <Link
+                        href={`/survey/${detail.id}`}
+                        className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                      >
+                        <MapPin className="h-4 w-4" />
+                        Mở giao diện Khảo sát PWA
+                      </Link>
                     </div>
-                  );
-                })}
-              </div>
-            )}
 
-            {activeTab === 'gis' && (
-              <ComparableMap
-                subjectLat={10.7752}
-                subjectLng={106.6881}
-                candidates={GIS_CANDIDATES}
-                selectedIds={selectedCompIds}
-                onToggleSelect={(cand) => {
-                  setSelectedCompIds((prev) =>
-                    prev.includes(cand.id)
-                      ? prev.filter((id) => id !== cand.id)
-                      : [...prev, cand.id],
-                  );
-                }}
-              />
-            )}
-
-            {activeTab === 'calc' && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--vnsg-shield-badge-text)]/20 bg-[var(--vnsg-shield-badge-bg)] p-3">
-                  <div>
-                    <p className="text-xs font-bold text-[var(--vnsg-shield-badge-text)]">
-                      Bảng tính So sánh No-Excel (Chuẩn Thông tư 32 &amp; 42/2024/TT-BTC)
-                    </p>
-                    <p className="text-[11px] text-[var(--vnsg-text-secondary)]">
-                      Ngưỡng cảnh báo tự động: Điều chỉnh gộp &gt; 30% hoặc Điều chỉnh thuần &gt; ±15%.
-                    </p>
+                    {detail.fieldInspections.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60 p-8 text-center text-xs text-slate-500">
+                        Chưa có biên bản khảo sát nào được đồng bộ cho hồ sơ này.
+                      </div>
+                    ) : (
+                      detail.fieldInspections.map((insp) => (
+                        <div key={insp.id} className="rounded-2xl border border-white/90 bg-white/80 p-4 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono font-extrabold text-[#2f6fed]">
+                              GPS: {insp.latitude}, {insp.longitude} (±{insp.gpsAccuracyMeters}m)
+                            </span>
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-700">
+                              {Array.isArray(insp.photosMetadataJson) ? insp.photosMetadataJson.length : 0} ảnh Watermark
+                            </span>
+                          </div>
+                          <p className="mt-2 font-bold text-slate-900">
+                            Người dẫn khảo sát: {insp.guideFullName} • Thời điểm:{' '}
+                            {new Date(insp.inspectedAt).toLocaleString('vi-VN')}
+                          </p>
+                          {insp.fieldNotes && (
+                            <p className="mt-1 text-slate-600">Ghi chú hiện trạng: {insp.fieldNotes}</p>
+                          )}
+                        </div>
+                      ))
+                    )}
                   </div>
-                  <div className="text-right">
-                    <p className="text-[11px] text-[var(--vnsg-text-muted)]">Giá trị kết luận (82 m²)</p>
-                    <p className="font-mono text-lg font-extrabold text-[var(--vnsg-brand-primary)]">
-                      {calcEvaluation.totalBillion} tỷ VNĐ ({calcEvaluation.avgIndicated} tr/m²)
-                    </p>
-                  </div>
-                </div>
+                )}
 
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[var(--vnsg-border-strong)] bg-[var(--vnsg-bg-subtle)]">
-                        <th className="p-2 font-bold">Tài sản so sánh</th>
-                        <th className="p-2 font-bold">Đơn giá gốc (tr/m²)</th>
-                        <th className="p-2 font-bold">Vị trí (%)</th>
-                        <th className="p-2 font-bold">Thời điểm (%)</th>
-                        <th className="p-2 font-bold">Pháp lý (%)</th>
-                        <th className="p-2 font-bold">Gộp / Thuần</th>
-                        <th className="p-2 font-bold">Giá chỉ dẫn</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {calcEvaluation.evaluated.map((row, idx) => (
-                        <tr key={row.id} className="border-b border-[var(--vnsg-border-default)]">
-                          <td className="p-2 font-semibold">{row.title}</td>
-                          <td className="p-2 font-mono">{row.rawUnitMillion}</td>
-                          <td className="p-2">
-                            <input
-                              type="number"
-                              value={row.locAdjPct}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setCalcRows((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, locAdjPct: val } : r)),
-                                );
-                              }}
-                              className="w-16 rounded border border-[var(--vnsg-border-strong)] px-1.5 py-1 font-mono"
-                            />
-                          </td>
-                          <td className="p-2">
-                            <input
-                              type="number"
-                              value={row.timeAdjPct}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setCalcRows((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, timeAdjPct: val } : r)),
-                                );
-                              }}
-                              className="w-16 rounded border border-[var(--vnsg-border-strong)] px-1.5 py-1 font-mono"
-                            />
-                          </td>
-                          <td className="p-2">
-                            <input
-                              type="number"
-                              value={row.legalAdjPct}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setCalcRows((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, legalAdjPct: val } : r)),
-                                );
-                              }}
-                              className="w-16 rounded border border-[var(--vnsg-border-strong)] px-1.5 py-1 font-mono"
-                            />
-                          </td>
-                          <td className="p-2 font-mono">
-                            <span
-                              className={`rounded px-1.5 py-0.5 font-bold ${
-                                row.grossAlert || row.netAlert
-                                  ? 'bg-[var(--vnsg-sla-breach-bg)] text-[var(--vnsg-sla-breach-text)]'
-                                  : 'bg-[var(--vnsg-sla-ok-bg)] text-[var(--vnsg-sla-ok-text)]'
+                {/* TAB 3: COMPARABLES & GIS (STAGE 4 — TT 31) */}
+                {activeTab === 'gis' && (
+                  <div className="space-y-4">
+                    <ComparableMap
+                      subjectLat={Number(detail.fieldInspections[0]?.latitude ?? 10.7752)}
+                      subjectLng={Number(detail.fieldInspections[0]?.longitude ?? 106.6881)}
+                      candidates={gisCandidates}
+                      selectedIds={gisCandidates.map((g) => g.id)}
+                      onToggleSelect={() => undefined}
+                    />
+
+                    {canManageComparables && (
+                      <form
+                        onSubmit={(e) => void handleAddComparable(e)}
+                        className="rounded-2xl border border-white/90 bg-white/75 p-4"
+                      >
+                        <h3 className="flex items-center gap-1.5 text-xs font-extrabold text-[#2f6fed]">
+                          <Plus className="h-4 w-4" />
+                          Thêm Tài sản So sánh mới có Bằng chứng (Thông tư 31/2024/TT-BTC)
+                        </h3>
+                        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <input
+                            required
+                            value={compTitle}
+                            onChange={(e) => setCompTitle(e.target.value)}
+                            placeholder="Tên TSSS (VD: Nhà phố 182 Nguyễn Đình Chiểu) *"
+                            className="vnsg-glass-input rounded-xl px-3 py-2 text-xs"
+                          />
+                          <input
+                            required
+                            value={compAddress}
+                            onChange={(e) => setCompAddress(e.target.value)}
+                            placeholder="Địa chỉ chi tiết *"
+                            className="vnsg-glass-input rounded-xl px-3 py-2 text-xs"
+                          />
+                          <input
+                            required
+                            value={compPrice}
+                            onChange={(e) => setCompPrice(e.target.value)}
+                            placeholder="Giá giao dịch (VNĐ) *"
+                            className="vnsg-glass-input rounded-xl px-3 py-2 font-mono text-xs"
+                          />
+                          <input
+                            required
+                            value={compArea}
+                            onChange={(e) => setCompArea(e.target.value)}
+                            placeholder="Diện tích / Đơn vị (VD: 80) *"
+                            className="vnsg-glass-input rounded-xl px-3 py-2 font-mono text-xs"
+                          />
+                          <input
+                            required
+                            value={compLat}
+                            onChange={(e) => setCompLat(e.target.value)}
+                            placeholder="Vĩ độ Latitude (VD: 10.7755)"
+                            className="vnsg-glass-input rounded-xl px-3 py-2 font-mono text-xs"
+                          />
+                          <input
+                            required
+                            value={compLng}
+                            onChange={(e) => setCompLng(e.target.value)}
+                            placeholder="Kinh độ Longitude (VD: 106.6885)"
+                            className="vnsg-glass-input rounded-xl px-3 py-2 font-mono text-xs"
+                          />
+                          <select
+                            value={compSourceType}
+                            onChange={(e) => setCompSourceType(e.target.value as typeof compSourceType)}
+                            className="vnsg-glass-input rounded-xl px-3 py-2 text-xs font-semibold"
+                          >
+                            <option value="DIRECT_SURVEY">Khảo sát trực tiếp</option>
+                            <option value="LISTING_PORTAL">Tin rao đã kiểm chứng</option>
+                            <option value="NOTARY_RECORD">Hợp đồng công chứng</option>
+                            <option value="AUCTION">Kết quả đấu giá</option>
+                          </select>
+                          <input
+                            required
+                            type="url"
+                            value={compEvidenceUrl}
+                            onChange={(e) => setCompEvidenceUrl(e.target.value)}
+                            placeholder="URL bằng chứng nguồn tin *"
+                            className="vnsg-glass-input rounded-xl px-3 py-2 text-xs"
+                          />
+                        </div>
+                        <textarea
+                          required
+                          minLength={10}
+                          rows={2}
+                          value={compSurveyNote}
+                          onChange={(e) => setCompSurveyNote(e.target.value)}
+                          placeholder="Ghi chú kiểm chứng nguồn tin (≥ 10 ký tự theo TT 31/2024) *"
+                          className="vnsg-glass-input mt-2.5 w-full rounded-xl px-3 py-2 text-xs"
+                        />
+                        <div className="mt-3 flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={busyAction === 'add-comp'}
+                            className="vnsg-cobalt-btn rounded-full px-5 py-2 text-xs font-bold"
+                          >
+                            {busyAction === 'add-comp' ? 'Đang lưu...' : 'Lưu TSSS đạt chuẩn TT 31'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 4: MULTI-METHOD NO-EXCEL DECIMAL CALCULATION (STAGE 5) */}
+                {activeTab === 'calc' && (
+                  <div className="space-y-4">
+                    <form onSubmit={(e) => void handleEvaluateDecimal(e)} className="space-y-4">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div className="sm:col-span-2">
+                          <label className="mb-1 block text-xs font-bold text-slate-700">
+                            Chọn Phương pháp Thẩm định giá Chuẩn Thông tư 2024
+                          </label>
+                          <select
+                            value={methodCode}
+                            onChange={(e) => setMethodCode(e.target.value as ValuationMethodCode)}
+                            className="vnsg-glass-input w-full rounded-xl px-3 py-2.5 text-xs font-bold"
+                          >
+                            <option value="COMPARISON_RE_TT42">
+                              1. Phương pháp So sánh BĐS (TT 32 &amp; TT 42/2024)
+                            </option>
+                            <option value="COST_REPLACEMENT_TT32">
+                              2. Phương pháp Chi phí thay thế MMTB/PTVT (TT 32/2024)
+                            </option>
+                            <option value="DCF_NAV_ENTERPRISE_TT36">
+                              3. Chiết khấu dòng tiền DCF &amp; Doanh nghiệp (TT 36/2024)
+                            </option>
+                            <option value="ROYALTY_INTANGIBLE_TT37">
+                              4. Tiền bản quyền Relief-from-Royalty Vô hình (TT 37/2024)
+                            </option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-bold text-slate-700">
+                            Diện tích / Số đơn vị
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            value={subjectArea}
+                            onChange={(e) => setSubjectArea(e.target.value)}
+                            className="vnsg-glass-input w-full rounded-xl px-3 py-2.5 font-mono text-xs font-bold"
+                          />
+                        </div>
+                      </div>
+
+                      {methodCode === 'COMPARISON_RE_TT42' && (
+                        <div className="overflow-x-auto rounded-2xl border border-white/90 bg-white/80 p-3">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+                                <th className="p-2">TSSS</th>
+                                <th className="p-2">Đơn giá gốc (VNĐ)</th>
+                                <th className="p-2">Vị trí (%)</th>
+                                <th className="p-2">Thời điểm (%)</th>
+                                <th className="p-2">Pháp lý (%)</th>
+                                <th className="p-2">Hiện trạng (%)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {compRowsInput.map((row, idx) => (
+                                <tr key={row.id} className="border-b border-slate-100">
+                                  <td className="p-2 font-bold">{row.title}</td>
+                                  <td className="p-2">
+                                    <input
+                                      type="number"
+                                      value={row.rawUnitPriceVnd}
+                                      onChange={(e) =>
+                                        setCompRowsInput((prev) =>
+                                          prev.map((r, i) =>
+                                            i === idx ? { ...r, rawUnitPriceVnd: Number(e.target.value) } : r,
+                                          ),
+                                        )
+                                      }
+                                      className="vnsg-glass-input w-32 rounded-lg px-2 py-1 font-mono text-xs"
+                                    />
+                                  </td>
+                                  {(['locationAdjPct', 'timeAdjPct', 'legalAdjPct', 'physicalAdjPct'] as const).map(
+                                    (field) => (
+                                      <td key={field} className="p-2">
+                                        <input
+                                          type="number"
+                                          value={row[field]}
+                                          onChange={(e) =>
+                                            setCompRowsInput((prev) =>
+                                              prev.map((r, i) =>
+                                                i === idx ? { ...r, [field]: Number(e.target.value) } : r,
+                                              ),
+                                            )
+                                          }
+                                          className="vnsg-glass-input w-16 rounded-lg px-2 py-1 font-mono text-xs"
+                                        />
+                                      </td>
+                                    ),
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {methodCode === 'COST_REPLACEMENT_TT32' && (
+                        <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/90 bg-white/80 p-4 sm:grid-cols-3">
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Nguyên giá thay thế mới (VNĐ)</label>
+                            <input value={costRcn} onChange={(e) => setCostRcn(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Hao mòn vật lý (%)</label>
+                            <input value={costPhyDep} onChange={(e) => setCostPhyDep(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Lỗi thời chức năng (%)</label>
+                            <input value={costFuncObs} onChange={(e) => setCostFuncObs(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Lỗi thời kinh tế (%)</label>
+                            <input value={costEconObs} onChange={(e) => setCostEconObs(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Giá trị đất cộng thêm (VNĐ)</label>
+                            <input value={costLand} onChange={(e) => setCostLand(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                        </div>
+                      )}
+
+                      {methodCode === 'DCF_NAV_ENTERPRISE_TT36' && (
+                        <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/90 bg-white/80 p-4 sm:grid-cols-3">
+                          <div className="col-span-2 sm:col-span-3">
+                            <label className="text-[11px] font-bold text-slate-600">
+                              Chuỗi dòng tiền FCFF dự báo 3–10 năm (VNĐ, cách nhau dấu phẩy)
+                            </label>
+                            <input value={dcfCashflows} onChange={(e) => setDcfCashflows(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">WACC (%)</label>
+                            <input value={dcfWacc} onChange={(e) => setDcfWacc(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Tăng trưởng dài hạn g (%)</label>
+                            <input value={dcfGrowth} onChange={(e) => setDcfGrowth(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Tỷ lệ sở hữu (%)</label>
+                            <input value={dcfSharePct} onChange={(e) => setDcfSharePct(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Tiền &amp; tương đương tiền (VNĐ)</label>
+                            <input value={dcfCash} onChange={(e) => setDcfCash(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Nợ vay chịu lãi (VNĐ)</label>
+                            <input value={dcfDebt} onChange={(e) => setDcfDebt(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                        </div>
+                      )}
+
+                      {methodCode === 'ROYALTY_INTANGIBLE_TT37' && (
+                        <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/90 bg-white/80 p-4 sm:grid-cols-3">
+                          <div className="col-span-2 sm:col-span-3">
+                            <label className="text-[11px] font-bold text-slate-600">
+                              Doanh thu dự báo gắn TS Vô hình (VNĐ, cách nhau dấu phẩy)
+                            </label>
+                            <input value={royaltyRevs} onChange={(e) => setRoyaltyRevs(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Tỷ lệ tiền bản quyền (%)</label>
+                            <input value={royaltyRate} onChange={(e) => setRoyaltyRate(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Thuế suất TNDN (%)</label>
+                            <input value={royaltyTax} onChange={(e) => setRoyaltyTax(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold text-slate-600">Suất chiết khấu (%)</label>
+                            <input value={royaltyDisc} onChange={(e) => setRoyaltyDisc(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Giải trình chuyên môn (Bắt buộc ≥ 50 ký tự nếu có cảnh báo ngưỡng TT 32/42/36)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={overrideJustification}
+                          onChange={(e) => setOverrideJustification(e.target.value)}
+                          placeholder="Nhập lập luận thẩm định viên để nhúng tự động vào Báo cáo kết quả thẩm định giá..."
+                          className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs"
+                        />
+                      </div>
+
+                      {canEvaluateCalculation && (
+                        <button
+                          type="submit"
+                          disabled={busyAction === 'calc-eval'}
+                          className="vnsg-cobalt-btn inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xs font-bold"
+                        >
+                          <Calculator className="h-4 w-4" />
+                          {busyAction === 'calc-eval'
+                            ? 'Đang chạy Engine Decimal...'
+                            : 'Chạy Tính toán Decimal & Lưu Phiên bản'}
+                        </button>
+                      )}
+                    </form>
+
+                    {/* Saved Calculation Versions */}
+                    {detail.calculationSheets.length > 0 && (
+                      <div className="space-y-2.5 pt-2">
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                          Lịch sử Bảng tính đã lưu (Zero-Reentry)
+                        </h3>
+                        {detail.calculationSheets.map((sheet) => {
+                          const alerts = Array.isArray(sheet.complianceAlertsJson) ? sheet.complianceAlertsJson : [];
+                          return (
+                            <div
+                              key={sheet.id}
+                              className="rounded-2xl border border-white/90 bg-white/85 p-4 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="font-mono font-extrabold text-[#2f6fed]">
+                                    v{sheet.versionNo} • {sheet.methodCode}
+                                  </span>
+                                  <p className="mt-1 font-mono text-base font-black text-slate-900">
+                                    {Number(sheet.concludedTotalValueVnd).toLocaleString('vi-VN')} VNĐ
+                                  </p>
+                                </div>
+                                {sheet.isLocked ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 font-bold text-emerald-800">
+                                    <Lock className="h-3.5 w-3.5" /> ĐÃ CHỐT (LOCKED)
+                                  </span>
+                                ) : (
+                                  canEvaluateCalculation && (
+                                    <button
+                                      type="button"
+                                      disabled={busyAction === `lock-${sheet.id}`}
+                                      onClick={() => void handleLockSheet(sheet.id)}
+                                      className="vnsg-cobalt-btn inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-xs font-bold"
+                                    >
+                                      <Lock className="h-3.5 w-3.5" /> Chốt bảng tính này
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                              {alerts.length > 0 && (
+                                <div className="mt-2 space-y-1 rounded-xl bg-amber-50 p-2.5 text-[11px] font-semibold text-amber-900">
+                                  {alerts.map((a) => (
+                                    <p key={a.code} className="flex items-start gap-1.5">
+                                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                      <span>{a.message}</span>
+                                    </p>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 5: 3-TIER QA, AUTO-DOC TT30 REPORT & CERTIFICATE ISSUANCE (STAGE 6) */}
+                {activeTab === 'qa' && (
+                  <div className="space-y-4">
+                    {/* Tier 1: AI Compliance Auditor */}
+                    <div className="rounded-2xl border border-white/90 bg-white/80 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="h-4 w-4 text-[#2f6fed]" />
+                          <h3 className="text-xs font-extrabold text-slate-900">
+                            Tầng 1 • AI Compliance Auditor (Quét chéo 6 tiêu chí Luật Giá 16/2023)
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyAction === 'report-preview'}
+                            onClick={() => void handleLoadReportPreview()}
+                            className="vnsg-glass-pill inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-bold text-slate-700 hover:text-[#2f6fed]"
+                          >
+                            <FileCheck2 className="h-3.5 w-3.5" />
+                            Xem Báo cáo TT 30
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction === 'qa-audit'}
+                            onClick={() => void handleRunTier1Audit()}
+                            className="vnsg-cobalt-btn rounded-full px-4 py-1.5 text-[11px] font-bold"
+                          >
+                            {busyAction === 'qa-audit' ? 'Đang quét...' : 'Chạy Kiểm định Tầng 1'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {qaAudit && (
+                        <div className="mt-3 space-y-2">
+                          <p className="text-xs font-extrabold text-[#2f6fed]">
+                            Điểm tuân thủ tự động: {qaAudit.scorePct}%
+                          </p>
+                          {qaAudit.checks.map((ck) => (
+                            <div
+                              key={ck.code}
+                              className={`flex items-start gap-2 rounded-xl p-2.5 text-xs ${
+                                ck.passed ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
                               }`}
                             >
-                              {row.grossPct}% / {row.netPct > 0 ? `+${row.netPct}%` : `${row.netPct}%`}
-                            </span>
-                          </td>
-                          <td className="p-2 font-mono font-bold text-[var(--vnsg-brand-primary)]">
-                            {row.indicatedUnit} tr/m²
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {calcEvaluation.hasAlerts && (
-                  <div className="rounded-lg border border-[var(--vnsg-sla-breach-border)] bg-[var(--vnsg-sla-breach-bg)] p-3">
-                    <div className="flex items-center gap-2 text-xs font-bold text-[var(--vnsg-sla-breach-text)]">
-                      <AlertTriangle className="h-4 w-4" />
-                      <span>CẢNH BÁO NGƯỠNG ĐIỀU CHỈNH (TT 32 &amp; 42/2024): Bắt buộc giải trình ≥ 50 ký tự</span>
+                              {ck.passed ? (
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                              ) : (
+                                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                              )}
+                              <div>
+                                <p className="font-bold">
+                                  {ck.title}{' '}
+                                  <span className="font-normal opacity-75">({ck.legalRef})</span>
+                                </p>
+                                <p className="text-[11px]">{ck.detail}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <textarea
-                      rows={2}
-                      value={overrideJustification}
-                      onChange={(e) => setOverrideJustification(e.target.value)}
-                      placeholder="Nhập lập luận chuyên môn giải trình mức điều chỉnh vượt ngưỡng để tự động nhúng vào Báo cáo TĐG..."
-                      className="mt-2 w-full rounded-lg border border-[var(--vnsg-sla-breach-border)] bg-white p-2 text-xs"
-                    />
+
+                    {/* Tier 2: Independent QC Review (SoD) */}
+                    {canApproveTier2(detail.assignedAppraiserId) && (
+                      <div className="rounded-2xl border border-white/90 bg-white/80 p-4">
+                        <h3 className="text-xs font-extrabold text-slate-900">
+                          Tầng 2 • Kiểm soát Chất lượng Độc lập (QA/QC — Tách biệt trách nhiệm SoD)
+                        </h3>
+                        <textarea
+                          rows={2}
+                          value={qaComments}
+                          onChange={(e) => setQaComments(e.target.value)}
+                          className="vnsg-glass-input mt-2 w-full rounded-xl px-3 py-2 text-xs"
+                        />
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={returnStage}
+                              onChange={(e) => setReturnStage(e.target.value as VnsgCaseStage)}
+                              className="vnsg-glass-input rounded-xl px-2.5 py-1.5 text-xs"
+                            >
+                              <option value="STAGE_2_CHECKLIST_OCR">Trả về S2 Checklist</option>
+                              <option value="STAGE_3_FIELD_SURVEY">Trả về S3 Khảo sát</option>
+                              <option value="STAGE_4_MARKET_COMPDB">Trả về S4 TSSS</option>
+                              <option value="STAGE_5_CALCULATION_AUTODOC">Trả về S5 Tính giá</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={busyAction === 'qa-tier2'}
+                              onClick={() => void handleQaTier2('RETURN_FOR_REVISION')}
+                              className="rounded-full bg-rose-100 px-3.5 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-200"
+                            >
+                              Trả lại hồ sơ
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyAction === 'qa-tier2'}
+                            onClick={() => void handleQaTier2('APPROVE_TIER2')}
+                            className="rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                          >
+                            Phê duyệt QA Tầng 2
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Tier 3: Certificate Issuance (NĐ 78/2024 + Law 16/2023 <= 6 months + MFA TOTP) */}
+                    {canSignCertificate(detail.assignedAppraiserId) && (
+                      <form
+                        onSubmit={(e) => void handleIssueCertificate(e)}
+                        className="rounded-2xl border border-[#d9be8b]/70 bg-[#faf5eb]/85 p-4"
+                      >
+                        <h3 className="flex items-center gap-2 text-xs font-extrabold text-[#8c672b]">
+                          <Award className="h-4 w-4" />
+                          Tầng 3 • Ký số &amp; Phát hành Chứng thư QR Ed25519 (NĐ 78/2024 • Hiệu lực ≤ 6 tháng)
+                        </h3>
+
+                        {licenses.length === 0 ? (
+                          <p className="mt-2 text-xs text-rose-700">
+                            Chưa có Thẻ Thẩm định viên hành nghề. Vui lòng{' '}
+                            <Link href="/certificates" className="font-bold underline">
+                              đăng ký Thẻ TĐV NĐ 78/2024 tại mục Chứng thư &amp; Pháp chế
+                            </Link>{' '}
+                            trước khi phát hành Chứng thư.
+                          </p>
+                        ) : (
+                          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div>
+                              <label className="text-[11px] font-bold text-slate-700">Thẻ TĐV ký (NĐ 78) *</label>
+                              <select
+                                required
+                                value={selectedLicenseId}
+                                onChange={(e) => setSelectedLicenseId(e.target.value)}
+                                className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs font-semibold"
+                              >
+                                {licenses.map((lic) => (
+                                  <option key={lic.id} value={lic.id}>
+                                    {lic.licenseNumber} ({lic.status})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-bold text-slate-700">Hiệu lực đến (≤ 6 tháng) *</label>
+                              <input
+                                type="date"
+                                required
+                                value={certValidUntil}
+                                onChange={(e) => setCertValidUntil(e.target.value)}
+                                className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-bold text-slate-700">Mã MFA TOTP 6 số *</label>
+                              <input
+                                required
+                                maxLength={6}
+                                value={certMfaTotp}
+                                onChange={(e) => setCertMfaTotp(e.target.value.replace(/\D/g, ''))}
+                                placeholder="000000"
+                                className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs font-bold"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={certMasked}
+                              onChange={(e) => setCertMasked(e.target.checked)}
+                              className="h-4 w-4 rounded"
+                            />
+                            Ẩn giá trị kết luận trên cổng tra cứu QR công khai
+                          </label>
+                          <button
+                            type="submit"
+                            disabled={busyAction === 'issue-cert' || licenses.length === 0}
+                            className="vnsg-cobalt-btn rounded-full px-5 py-2 text-xs font-bold disabled:opacity-50"
+                          >
+                            {busyAction === 'issue-cert' ? 'Đang ký số Ed25519...' : 'Ký số & Phát hành Chứng thư'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {/* Issued Certificates List */}
+                    {detail.certificates.length > 0 && (
+                      <div className="space-y-2">
+                        {detail.certificates.map((cert) => (
+                          <div
+                            key={cert.id}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs"
+                          >
+                            <div>
+                              <p className="font-mono text-sm font-black text-emerald-900">
+                                {cert.certificateNumber} • {cert.status}
+                              </p>
+                              <p className="mt-0.5 text-emerald-800">
+                                Mã QR: <strong>{cert.verificationCode}</strong> • Hiệu lực đến:{' '}
+                                {cert.validUntil.slice(0, 10)} • Lưu WORM đến:{' '}
+                                {cert.wormRetentionUntil.slice(0, 10)}
+                              </p>
+                            </div>
+                            <Link
+                              href={`/verify/${encodeURIComponent(cert.verificationCode)}?sig=${encodeURIComponent(cert.qrEd25519Signature)}`}
+                              className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                            >
+                              <QrCode className="h-4 w-4" />
+                              Mở trang Xác thực QR
+                            </Link>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Printable TT 30/2024 Auto-Doc Report Preview */}
+                    {reportPreview && (
+                      <div className="rounded-2xl border border-slate-300 bg-white p-6 text-xs text-slate-900 shadow-sm">
+                        <div className="flex items-start justify-between border-b border-slate-200 pb-4">
+                          <div>
+                            <p className="font-black uppercase text-[#1e3a8a]">
+                              {reportPreview.firm.legalName}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              MST: {reportPreview.firm.taxCode} • GCN Bộ Tài chính: {reportPreview.firm.mofCertificateNo}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => window.print()}
+                            className="no-print vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            In / Xuất PDF TT 30
+                          </button>
+                        </div>
+                        <h4 className="mt-4 text-center text-base font-black uppercase">
+                          BÁO CÁO KẾT QUẢ THẨM ĐỊNH GIÁ (ZERO-REENTRY)
+                        </h4>
+                        <p className="text-center text-[11px] text-slate-500">
+                          {reportPreview.standardRef} • Mã hồ sơ: {reportPreview.caseInfo.caseCode}
+                        </p>
+                        <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3">
+                          <div><strong>Tài sản:</strong> {reportPreview.caseInfo.assetName}</div>
+                          <div><strong>Khách hàng:</strong> {reportPreview.caseInfo.clientName}</div>
+                          <div><strong>Mục đích:</strong> {reportPreview.caseInfo.valuationPurpose}</div>
+                          <div><strong>Thời điểm TĐG:</strong> {reportPreview.caseInfo.valuationDate.slice(0, 10)}</div>
+                        </div>
+                        {reportPreview.calculation && (
+                          <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+                            <p className="font-bold text-[#1d4ed8]">
+                              Kết quả định giá chốt (v{reportPreview.calculation.versionNo} • {reportPreview.calculation.methodCode}):
+                            </p>
+                            <p className="mt-1 font-mono text-lg font-black text-slate-900">
+                              {Number(reportPreview.calculation.concludedTotalValueVnd).toLocaleString('vi-VN')} VNĐ
+                            </p>
+                            {reportPreview.calculation.overrideJustification && (
+                              <p className="mt-1 text-[11px]">
+                                <strong>Giải trình chuyên môn:</strong> {reportPreview.calculation.overrideJustification}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 6: WORM 10-YEAR IMMUTABLE AUDIT HASH CHAIN (STAGE 7) */}
+                {activeTab === 'worm' && (
+                  <div className="space-y-3">
+                    <div className="rounded-2xl bg-blue-50/80 p-4 text-xs">
+                      <p className="flex items-center gap-1.5 font-extrabold text-[#1d4ed8]">
+                        <ShieldCheck className="h-4 w-4" />
+                        Chuỗi băm Bất biến SHA-256 Audit Chain (Khóa Trigger WORM 10 năm — TT 30/2024)
+                      </p>
+                      <p className="mt-1 text-slate-600">
+                        Mỗi bản ghi nối mật mã trực tiếp vào `prev_hash` của bản ghi liền trước, cấm
+                        tuyệt đối UPDATE/DELETE.
+                      </p>
+                    </div>
+
+                    {!auditChain || auditChain.records.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60 p-6 text-center text-xs text-slate-500">
+                        Chưa có bản ghi kiểm toán nào cho hồ sơ này.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {auditChain.records.map((rec) => (
+                          <div
+                            key={rec.recordHash}
+                            className="rounded-2xl border border-white/90 bg-white/85 p-3.5 font-mono text-[11px]"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-[#2f6fed]">
+                                #{rec.sequenceNo} • {rec.action} ({rec.entityType})
+                              </span>
+                              <span className="text-slate-500">
+                                {new Date(rec.createdAtIso).toLocaleString('vi-VN')}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 truncate text-slate-600">
+                              <Link2 className="mr-1 inline h-3 w-3 text-[#8c672b]" />
+                              prev: {rec.prevHash}
+                            </p>
+                            <p className="truncate font-bold text-slate-900">
+                              hash: {rec.recordHash}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            )}
-
-            {activeTab === 'qa' && (
-              <div className="space-y-3">
-                <div className="rounded-lg border border-[var(--vnsg-border-default)] bg-[var(--vnsg-bg-canvas)] p-3.5">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[var(--vnsg-brand-primary)]">
-                    <Sparkles className="h-4 w-4" />
-                    <span>Tầng 1: AI Compliance Auditor (Quét chéo TT 30/2024 &amp; Luật Giá 16/2023)</span>
-                  </div>
-                  <ul className="mt-2 space-y-1.5 text-xs text-[var(--vnsg-text-secondary)]">
-                    <li className="flex items-center gap-1.5">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--vnsg-sla-ok-text)]" />
-                      Số liệu Bảng tính — Báo cáo — Chứng thư khớp 100% (Zero-Reentry).
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--vnsg-sla-ok-text)]" />
-                      Không phát hiện trích dẫn văn bản hết hiệu lực (Luật 11/2012, TT 126/2015).
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <ShieldCheck className="h-3.5 w-3.5 text-[var(--vnsg-brand-primary)]" />
-                      Thẻ Thẩm định viên hành nghề &amp; Hiệu lực Chứng thư ≤ 06 tháng sẽ được xác thực cứng tại bước Ký số Tier 3.
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            )}
+            </section>
           </div>
-        </section>
-      </main>
-    </div>
+        </div>
+      )}
+    </AppShell>
   );
 }

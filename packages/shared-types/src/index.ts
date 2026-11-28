@@ -234,6 +234,174 @@ export const PublicAiChatRequestSchema = z.object({
 export type PublicAiChatRequestDto = z.infer<typeof PublicAiChatRequestSchema>;
 
 // ============================================================================
+// 3B. AUTHENTICATION, GMAIL REGISTRATION & OTP RESET SCHEMAS
+// ============================================================================
+
+export const VnsgSelfRegisterRoleEnum = z.enum([
+  'CLIENT_BANK',
+  'CS_ADMIN',
+  'APPRAISER_STAFF',
+  'QC_MANAGER',
+  'LICENSED_APPRAISER',
+  'DIRECTOR',
+]);
+export type VnsgSelfRegisterRole = z.infer<typeof VnsgSelfRegisterRoleEnum>;
+
+export const GmailAddressSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email('Địa chỉ email không hợp lệ.')
+  .refine(
+    (email) => email.endsWith('@gmail.com') || email.endsWith('@googlemail.com'),
+    'Hệ thống yêu cầu sử dụng địa chỉ Gmail (@gmail.com).',
+  );
+
+export const StrongPasswordSchema = z
+  .string()
+  .min(8, 'Mật khẩu tối thiểu 8 ký tự.')
+  .max(128)
+  .refine((v) => /[A-Z]/.test(v), 'Mật khẩu cần tối thiểu 01 chữ in hoa.')
+  .refine((v) => /[a-z]/.test(v), 'Mật khẩu cần tối thiểu 01 chữ thường.')
+  .refine((v) => /\d/.test(v), 'Mật khẩu cần tối thiểu 01 chữ số.');
+
+export const RegisterGmailSchema = z.object({
+  fullName: z.string().trim().min(2).max(200),
+  email: GmailAddressSchema,
+  password: StrongPasswordSchema,
+  role: VnsgSelfRegisterRoleEnum.default('APPRAISER_STAFF'),
+  tenantCode: z.string().trim().min(2).max(64).optional(),
+  companyName: z.string().trim().min(2).max(255).optional(),
+  taxCode: z.string().trim().min(10).max(32).optional(),
+});
+export type RegisterGmailDto = z.infer<typeof RegisterGmailSchema>;
+
+export const LoginAuthSchema = z.object({
+  tenantCode: z.string().trim().min(2).max(64).optional(),
+  email: z.string().trim().toLowerCase().email(),
+  password: z.string().min(8).max(128),
+  rememberMe: z.boolean().default(false),
+  mfaTotpCode: z.string().regex(/^\d{6}$/).optional(),
+});
+export type LoginAuthDto = z.infer<typeof LoginAuthSchema>;
+
+export const ForgotPasswordOtpSchema = z.object({
+  email: GmailAddressSchema,
+});
+export type ForgotPasswordOtpDto = z.infer<typeof ForgotPasswordOtpSchema>;
+
+export const VerifyOtpSchema = z.object({
+  email: GmailAddressSchema,
+  otpCode: z.string().regex(/^\d{6}$/, 'Mã OTP bắt buộc gồm đúng 6 chữ số.'),
+  purpose: z.enum(['RESET_PASSWORD', 'REGISTER']).default('RESET_PASSWORD'),
+});
+export type VerifyOtpDto = z.infer<typeof VerifyOtpSchema>;
+
+export const ResetPasswordWithOtpSchema = z.object({
+  email: GmailAddressSchema,
+  otpCode: z.string().regex(/^\d{6}$/, 'Mã OTP bắt buộc gồm đúng 6 chữ số.'),
+  newPassword: StrongPasswordSchema,
+});
+export type ResetPasswordWithOtpDto = z.infer<typeof ResetPasswordWithOtpSchema>;
+
+// ============================================================================
+// 3C. CORE VALUATION ENGINE, QA 3-TIER & LICENSE / CONFLICT SCHEMAS
+// ============================================================================
+
+export const ValuationMethodCodeEnum = z.enum([
+  'COMPARISON_RE_TT42',
+  'COST_REPLACEMENT_TT32',
+  'DCF_NAV_ENTERPRISE_TT36',
+  'ROYALTY_INTANGIBLE_TT37',
+]);
+export type ValuationMethodCode = z.infer<typeof ValuationMethodCodeEnum>;
+
+export const EvaluateCalculationSchema = z.object({
+  caseId: z.string().uuid(),
+  methodCode: ValuationMethodCodeEnum,
+  subjectAreaOrUnit: z.number().positive().default(1),
+  comparisonRows: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        title: z.string().min(2),
+        rawUnitPriceVnd: z.number().positive(),
+        locationAdjPct: z.number().min(-80).max(80).default(0),
+        timeAdjPct: z.number().min(-80).max(80).default(0),
+        legalAdjPct: z.number().min(-80).max(80).default(0),
+        physicalAdjPct: z.number().min(-80).max(80).default(0),
+        weight: z.number().positive().default(1),
+      }),
+    )
+    .optional(),
+  costInput: z
+    .object({
+      replacementCostNewVnd: z.number().positive(),
+      physicalDepreciationPct: z.number().min(0).max(100),
+      functionalObsolescencePct: z.number().min(0).max(100).default(0),
+      economicObsolescencePct: z.number().min(0).max(100).default(0),
+      landValueVnd: z.number().min(0).default(0),
+    })
+    .optional(),
+  dcfInput: z
+    .object({
+      projectedFcffVnd: z.array(z.number()).min(3).max(10),
+      waccPct: z.number().min(1).max(40),
+      terminalGrowthPct: z.number().min(0).max(10),
+      cashAndEquivalentsVnd: z.number().min(0).default(0),
+      totalInterestBearingDebtVnd: z.number().min(0).default(0),
+      ownershipSharePct: z.number().min(0.01).max(100).default(100),
+    })
+    .optional(),
+  royaltyInput: z
+    .object({
+      projectedRevenueVnd: z.array(z.number().nonnegative()).min(3).max(10),
+      royaltyRatePct: z.number().min(0.1).max(30),
+      corporateTaxRatePct: z.number().min(0).max(50).default(20),
+      discountRatePct: z.number().min(1).max(40),
+    })
+    .optional(),
+  overrideJustification: z.string().max(2000).optional(),
+});
+export type EvaluateCalculationDto = z.infer<typeof EvaluateCalculationSchema>;
+
+export const LockCalculationSchema = z.object({
+  overrideJustification: z.string().max(2000).optional(),
+});
+export type LockCalculationDto = z.infer<typeof LockCalculationSchema>;
+
+export const QaDecisionSchema = z.object({
+  decision: z.enum(['APPROVE_TIER2', 'RETURN_FOR_REVISION']),
+  returnToStage: VnsgCaseStageEnum.optional(),
+  comments: z.string().min(5).max(2000),
+  findings: z.array(z.string().min(2).max(500)).default([]),
+});
+export type QaDecisionDto = z.infer<typeof QaDecisionSchema>;
+
+export const CreateAppraiserLicenseSchema = z.object({
+  licenseNumber: z.string().trim().min(4).max(64),
+  mofRegistrationYear: z.number().int().min(2020).max(2035),
+  issuedDateIso: z.string().datetime(),
+  validFromIso: z.string().datetime(),
+  validToIso: z.string().datetime(),
+});
+export type CreateAppraiserLicenseDto = z.infer<typeof CreateAppraiserLicenseSchema>;
+
+export const CreateConflictEntitySchema = z.object({
+  entityName: z.string().trim().min(2).max(255),
+  identifierType: z.enum(['CCCD', 'MST', 'PASSPORT']),
+  identifierValue: z.string().trim().min(6).max(32),
+  conflictCategory: z.string().trim().min(2).max(64),
+  legalReason: z.string().trim().min(10).max(1000),
+});
+export type CreateConflictEntityDto = z.infer<typeof CreateConflictEntitySchema>;
+
+export const RevokeCertificateSchema = z.object({
+  revocationReason: z.string().trim().min(15).max(1000),
+});
+export type RevokeCertificateDto = z.infer<typeof RevokeCertificateSchema>;
+
+// ============================================================================
 // 4. STATE MACHINE HELPER & ALLOWED TRANSITIONS
 // ============================================================================
 

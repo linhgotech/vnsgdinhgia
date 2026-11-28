@@ -1,197 +1,918 @@
-import type { Metadata } from 'next';
+'use client';
+
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import type { VnsgSelfRegisterRole } from '@valuos/shared-types';
 import {
-  buildCanonicalUrl,
-  buildFaqJsonLd,
-  buildOrganizationAndSoftwareJsonLd,
-  VNSG_CHECKLIST_RULES,
-} from '@valuos/valuation-rules';
-import { ShieldCheck, CheckCircle2, FileCheck2, MapPin, Lock, QrCode, ArrowRight } from 'lucide-react';
-import { AiSalesWidget } from '@/components/growth/ai-sales-widget';
+  Lock,
+  Mail,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  QrCode,
+  HelpCircle,
+  ArrowRight,
+  KeyRound,
+  UserPlus,
+  CheckCircle2,
+  AlertCircle,
+  Building2,
+  UserCheck,
+  Sparkles,
+} from 'lucide-react';
+import { BrandLogo } from '@/components/brand/brand-logo';
+import {
+  getRememberedLoginEmail,
+  saveRememberedLoginEmail,
+  useVnsgSessionStore,
+  type VnsgSessionUser,
+} from '@/hooks/use-rbac';
+import { VnsgApiError, vnsgApiRequest } from '@/lib/api-client';
 
-export const metadata: Metadata = {
-  title: 'Phần mềm Thẩm định giá Chuẩn Luật Giá 16/2023 & Hệ Thông tư 2024',
-  description:
-    'VALUOS-VN tự động hóa toàn trình 7 giai đoạn thẩm định giá cho 5 nhóm tài sản, tính giá Decimal không dùng Excel, lưu trữ WORM 10 năm và bảo mật VNSG-Shield Core.',
-  alternates: {
-    canonical: buildCanonicalUrl('/'),
-  },
-};
+type AuthMode = 'LOGIN' | 'REGISTER' | 'FORGOT';
 
-const PUBLIC_FAQS = [
-  {
-    question: 'Thời hạn hiệu lực tối đa của Chứng thư thẩm định giá theo Luật Giá 16/2023 là bao lâu?',
-    answer:
-      'Theo Luật Giá 16/2023/QH15 và Thông tư 30/2024/TT-BTC, Chứng thư thẩm định giá có thời hạn hiệu lực tối đa 06 tháng kể từ thời điểm thẩm định giá.',
-  },
-  {
-    question: 'Cần tối thiểu bao nhiêu Tài sản so sánh có chứng cứ theo Thông tư 31/2024/TT-BTC?',
-    answer:
-      'Hệ thống VALUOS-VN cưỡng chế tối thiểu 03 Tài sản so sánh có bằng chứng kiểm chứng nguồn tin (ảnh chụp, URL, tọa độ, phiếu khảo sát) trước khi mở khóa chốt giá.',
-  },
-  {
-    question: 'Hồ sơ thẩm định giá trên VALUOS-VN được lưu trữ bao lâu?',
-    answer:
-      '100% hồ sơ, ảnh khảo sát GPS, chứng cứ TSSS và chuỗi băm SHA-256 được đóng gói bất biến WORM lưu trữ tối thiểu 10 năm theo Thông tư 30/2024/TT-BTC.',
-  },
+const REGISTER_ROLES: Array<{ value: VnsgSelfRegisterRole; label: string; desc: string }> = [
+  { value: 'DIRECTOR', label: 'Giám đốc Doanh nghiệp TĐG', desc: 'Ký số Tầng 3, Miễn trừ có điều kiện & Quản trị toàn công ty' },
+  { value: 'LICENSED_APPRAISER', label: 'Thẩm định viên về giá (Thẻ BTC)', desc: 'Chốt giá Decimal, Kiểm định NĐ 78/2024 & Ký Chứng thư' },
+  { value: 'QC_MANAGER', label: 'Trưởng phòng QA/QC', desc: 'Soát xét Tầng 2 độc lập (SoD) & Trả lại hồ sơ chưa đạt' },
+  { value: 'APPRAISER_STAFF', label: 'Chuyên viên Thẩm định & Khảo sát', desc: 'Checklist OCR, Khảo sát PWA, TSSS GIS & Bảng tính' },
+  { value: 'CS_ADMIN', label: 'Điều phối & Tiếp nhận (CS)', desc: 'Tiếp nhận Stage 1 ≤ 30m & Kiểm tra Xung đột lợi ích' },
+  { value: 'CLIENT_BANK', label: 'Đối tác Ngân hàng / Khách hàng', desc: 'Gửi hồ sơ yêu cầu, Theo dõi SLA & Nhận Chứng thư QR' },
 ];
 
-export default function PublicHomePage() {
-  const orgSoftwareSchema = buildOrganizationAndSoftwareJsonLd();
-  const faqSchema = buildFaqJsonLd(PUBLIC_FAQS);
+export default function AuthGatewayHomePage() {
+  const router = useRouter();
+  const user = useVnsgSessionStore((s) => s.user);
+  const hydrated = useVnsgSessionStore((s) => s.hydrated);
+  const hydrateSession = useVnsgSessionStore((s) => s.hydrateSession);
+  const setSession = useVnsgSessionStore((s) => s.setSession);
+
+  const [mode, setMode] = useState<AuthMode>('LOGIN');
+  const [busy, setBusy] = useState(false);
+  const [banner, setBanner] = useState<{ type: 'error' | 'success' | 'info'; text: string } | null>(
+    null,
+  );
+
+  // Login state
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginShowPw, setLoginShowPw] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaTotpCode, setMfaTotpCode] = useState('');
+
+  // Register Gmail state
+  const [regFullName, setRegFullName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPw, setRegConfirmPw] = useState('');
+  const [regRole, setRegRole] = useState<VnsgSelfRegisterRole>('DIRECTOR');
+  const [regCompanyName, setRegCompanyName] = useState('');
+  const [regTenantCode, setRegTenantCode] = useState('VNSG-DEFAULT');
+
+  // Forgot Password OTP Gmail state
+  const [forgotStep, setForgotStep] = useState<1 | 2>(1);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [otpCountdownSec, setOtpCountdownSec] = useState(0);
+  const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  useEffect(() => {
+    void hydrateSession();
+    const remembered = getRememberedLoginEmail();
+    if (remembered) {
+      setLoginEmail(remembered);
+      setRememberMe(true);
+    }
+  }, [hydrateSession]);
+
+  useEffect(() => {
+    if (hydrated && user) {
+      router.replace('/dashboard');
+    }
+  }, [hydrated, user, router]);
+
+  useEffect(() => {
+    if (otpCountdownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCountdownSec((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCountdownSec]);
+
+  async function handleLoginSubmit(e: FormEvent) {
+    e.preventDefault();
+    setBanner(null);
+    setBusy(true);
+    try {
+      const res = await vnsgApiRequest<{
+        accessToken: string;
+        rememberMe: boolean;
+        user: VnsgSessionUser;
+      }>('/auth/login', {
+        method: 'POST',
+        authenticated: false,
+        body: {
+          email: loginEmail.trim().toLowerCase(),
+          password: loginPassword,
+          rememberMe,
+          ...(mfaRequired && mfaTotpCode ? { mfaTotpCode: mfaTotpCode.trim() } : {}),
+        },
+      });
+      saveRememberedLoginEmail(loginEmail, rememberMe);
+      setSession(res.user, res.accessToken, res.rememberMe);
+      router.replace('/dashboard');
+    } catch (err) {
+      if (err instanceof VnsgApiError) {
+        if (err.code === 'MFA_TOTP_REQUIRED') {
+          setMfaRequired(true);
+          setBanner({ type: 'info', text: err.message });
+        } else {
+          setBanner({ type: 'error', text: err.message });
+        }
+      } else {
+        setBanner({
+          type: 'error',
+          text: 'Không thể kết nối máy chủ API ĐỊNH GIÁ. Vui lòng kiểm tra kết nối mạng hoặc thử lại sau giây lát.',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRegisterSubmit(e: FormEvent) {
+    e.preventDefault();
+    setBanner(null);
+    const cleanedEmail = regEmail.trim().toLowerCase();
+    if (!cleanedEmail.endsWith('@gmail.com') && !cleanedEmail.endsWith('@googlemail.com')) {
+      setBanner({
+        type: 'error',
+        text: 'Đăng ký bắt buộc sử dụng địa chỉ Gmail (@gmail.com).',
+      });
+      return;
+    }
+    if (regPassword !== regConfirmPw) {
+      setBanner({ type: 'error', text: 'Mật khẩu xác nhận không khớp.' });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await vnsgApiRequest<{
+        accessToken: string;
+        rememberMe: boolean;
+        user: VnsgSessionUser;
+      }>('/auth/register', {
+        method: 'POST',
+        authenticated: false,
+        body: {
+          fullName: regFullName.trim(),
+          email: cleanedEmail,
+          password: regPassword,
+          role: regRole,
+          companyName: regCompanyName.trim() || undefined,
+          tenantCode: regTenantCode.trim() || undefined,
+        },
+      });
+      saveRememberedLoginEmail(cleanedEmail, true);
+      setSession(res.user, res.accessToken, true);
+      router.replace('/dashboard');
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof VnsgApiError
+            ? err.message
+            : 'Đăng ký tài khoản Gmail thất bại. Vui lòng kiểm tra thông tin và thử lại.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRequestOtp(e: FormEvent) {
+    e.preventDefault();
+    setBanner(null);
+    const cleaned = forgotEmail.trim().toLowerCase();
+    if (!cleaned.endsWith('@gmail.com') && !cleaned.endsWith('@googlemail.com')) {
+      setBanner({ type: 'error', text: 'Vui lòng nhập đúng địa chỉ Gmail (@gmail.com).' });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await vnsgApiRequest<{
+        sent: boolean;
+        expiresInSeconds: number;
+        message: string;
+      }>('/auth/forgot-password', {
+        method: 'POST',
+        authenticated: false,
+        body: { email: cleaned },
+      });
+      setForgotStep(2);
+      setOtpCountdownSec(res.expiresInSeconds);
+      setOtpDigits(['', '', '', '', '', '']);
+      setBanner({ type: 'success', text: res.message });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof VnsgApiError
+            ? err.message
+            : 'Không thể gửi mã OTP tới Gmail. Vui lòng thử lại.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResetWithOtp(e: FormEvent) {
+    e.preventDefault();
+    setBanner(null);
+    const otpCode = otpDigits.join('');
+    if (!/^\d{6}$/.test(otpCode)) {
+      setBanner({ type: 'error', text: 'Vui lòng nhập đầy đủ 6 chữ số OTP gửi về Gmail.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setBanner({ type: 'error', text: 'Mật khẩu mới nhập lại không khớp.' });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await vnsgApiRequest<{ reset: boolean; message: string }>(
+        '/auth/reset-password',
+        {
+          method: 'POST',
+          authenticated: false,
+          body: {
+            email: forgotEmail.trim().toLowerCase(),
+            otpCode,
+            newPassword,
+          },
+        },
+      );
+      setLoginEmail(forgotEmail.trim().toLowerCase());
+      setLoginPassword('');
+      setMode('LOGIN');
+      setForgotStep(1);
+      setBanner({ type: 'success', text: res.message });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof VnsgApiError ? err.message : 'Đặt lại mật khẩu thất bại. Vui lòng thử lại.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleOtpChange(idx: number, raw: string) {
+    const digitsOnly = raw.replace(/\D/g, '');
+    if (digitsOnly.length > 1) {
+      const spread = digitsOnly.slice(0, 6).split('');
+      setOtpDigits((prev) => prev.map((_, i) => spread[i] ?? ''));
+      otpRefs.current[Math.min(5, spread.length - 1)]?.focus();
+      return;
+    }
+    setOtpDigits((prev) => prev.map((v, i) => (i === idx ? digitsOnly : v)));
+    if (digitsOnly && idx < 5) {
+      otpRefs.current[idx + 1]?.focus();
+    }
+  }
+
+  const pwChecks = {
+    len: regPassword.length >= 8,
+    upper: /[A-Z]/.test(regPassword),
+    lower: /[a-z]/.test(regPassword),
+    num: /\d/.test(regPassword),
+  };
 
   return (
-    <div className="min-h-screen bg-[var(--vnsg-bg-canvas)] text-[var(--vnsg-text-primary)]">
-      <script
-        type="application/ld+json"
-        // nosemgrep
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify(orgSoftwareSchema).replace(/</g, '\\u003c'),
-        }}
-      />
-      <script
-        type="application/ld+json"
-        // nosemgrep
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify(faqSchema).replace(/</g, '\\u003c'),
-        }}
-      />
+    <div className="flex min-h-screen flex-col p-3 sm:p-5 lg:p-8">
+      <div className="vnsg-glass-shell mx-auto flex w-full max-w-[1440px] flex-1 flex-col overflow-hidden rounded-[30px]">
+        {/* Top Frosted Header Menu */}
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/75 bg-white/35 px-6 py-4">
+          <BrandLogo href="/" size="md" />
 
-      <header className="sticky top-0 z-30 border-b border-[var(--vnsg-border-default)] bg-white/95 backdrop-blur">
-        <nav
-          aria-label="Điều hướng chính"
-          className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4"
-        >
-          <Link href="/" className="flex items-center gap-2 text-xl font-extrabold text-[var(--vnsg-brand-primary)]">
-            <ShieldCheck className="h-6 w-6" />
-            <span>VALUOS-VN</span>
-          </Link>
-          <div className="hidden items-center gap-6 text-sm font-semibold text-[var(--vnsg-text-secondary)] md:flex">
-            <a href="#giai-phap" className="hover:text-[var(--vnsg-brand-primary)]">7 Giai đoạn</a>
-            <a href="#checklist-5-nhom" className="hover:text-[var(--vnsg-brand-primary)]">5 Nhóm Tài sản</a>
-            <a href="#vnsg-shield" className="hover:text-[var(--vnsg-brand-primary)]">VNSG-Shield Core</a>
-            <Link href="/verify" className="hover:text-[var(--vnsg-brand-primary)]">Tra cứu QR Chứng thư</Link>
-          </div>
-          <div className="flex items-center gap-2.5">
+          <nav aria-label="Menu công khai" className="flex flex-wrap items-center gap-2.5">
             <Link
-              href="/dashboard"
-              className="rounded-lg border border-[var(--vnsg-border-strong)] px-3.5 py-2 text-xs font-bold text-[var(--vnsg-text-primary)] hover:bg-[var(--vnsg-bg-subtle)]"
+              href="/verify"
+              className="vnsg-glass-pill inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-slate-700 transition hover:text-[#2f6fed]"
             >
-              Mở Workspace
+              <QrCode className="h-4 w-4 text-[#2f6fed]" />
+              Tra cứu QR Chứng thư
             </Link>
             <Link
-              href="/cases/case-re-001"
-              className="rounded-lg bg-[var(--vnsg-brand-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--vnsg-brand-primary-hover)]"
+              href="/faq"
+              className="vnsg-glass-pill inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-slate-700 transition hover:text-[#2f6fed]"
             >
-              Dùng thử 10 Credit
+              <HelpCircle className="h-4 w-4 text-[#b68d4c]" />
+              FAQ &amp; Pháp lý
             </Link>
-          </div>
-        </nav>
-      </header>
+          </nav>
+        </header>
 
-      <main>
-        <section className="mx-auto max-w-7xl px-6 py-16 lg:py-20">
-          <div className="max-w-3xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--vnsg-shield-badge-text)]/20 bg-[var(--vnsg-shield-badge-bg)] px-3 py-1 text-xs font-bold text-[var(--vnsg-shield-badge-text)]">
-              Tuân thủ cứng Luật Giá 16/2023/QH15 • NĐ 78/2024 • TT 30–42/2024/TT-BTC
-            </span>
-            <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight text-[var(--vnsg-text-primary)] sm:text-5xl">
-              Hệ điều hành Thẩm định giá Chuẩn Pháp lý &amp; Tự động hóa cho Việt Nam
-            </h1>
-            <p className="mt-5 text-base leading-relaxed text-[var(--vnsg-text-secondary)]">
-              Giảm trên 65% thời gian lập hồ sơ, loại bỏ 100% lỗi copy-paste Excel bằng Calculation Engine số học Decimal, cưỡng chế Hard Gate Checklist 5 nhóm tài sản, khảo sát hiện trường PWA ngoại tuyến và lưu trữ bất biến WORM 10 năm.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-2 rounded-xl bg-[var(--vnsg-brand-primary)] px-6 py-3 text-sm font-bold text-white hover:bg-[var(--vnsg-brand-primary-hover)]"
-              >
-                Trải nghiệm Kanban &amp; Workspace <ArrowRight className="h-4 w-4" />
-              </Link>
-              <Link
-                href="/verify"
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--vnsg-border-strong)] bg-white px-6 py-3 text-sm font-bold text-[var(--vnsg-text-primary)] hover:bg-[var(--vnsg-bg-subtle)]"
-              >
-                <QrCode className="h-4 w-4 text-[var(--vnsg-brand-primary)]" />
-                Xác thực Chứng thư QR
-              </Link>
+        {/* Main Split Luxury Auth Grid */}
+        <main className="grid flex-1 grid-cols-1 items-center gap-8 p-6 sm:p-10 lg:grid-cols-12 lg:p-12">
+          {/* Left Column: Frosted Hologram Prestige Showcase */}
+          <section className="space-y-6 lg:col-span-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#d9be8b]/70 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold text-[#8c672b] shadow-sm">
+              <Sparkles className="h-3.5 w-3.5 text-[#b68d4c]" />
+              Chuẩn Luật Giá 16/2023/QH15 • NĐ 78/2024 • Hệ Thông tư 30–42/2024/TT-BTC
             </div>
-          </div>
-        </section>
 
-        <section id="giai-phap" className="border-y border-[var(--vnsg-border-default)] bg-white py-14">
-          <div className="mx-auto max-w-7xl px-6">
-            <h2 className="text-2xl font-extrabold">Khung Compliance-by-Design &amp; Zero-Reentry</h2>
-            <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-3">
-              <article className="rounded-xl border border-[var(--vnsg-border-default)] bg-[var(--vnsg-bg-canvas)] p-6">
-                <FileCheck2 className="h-6 w-6 text-[var(--vnsg-brand-primary)]" />
-                <h3 className="mt-3 text-base font-bold">Hard Gates Luật Giá 16/2023</h3>
-                <p className="mt-2 text-sm text-[var(--vnsg-text-secondary)]">
-                  Chặn tự động xung đột lợi ích, khóa chuyển bước khi thiếu tài liệu bắt buộc, kiểm tra thẻ TĐV hành nghề NĐ 78/2024 và khóa hiệu lực Chứng thư tối đa 06 tháng.
-                </p>
-              </article>
-              <article className="rounded-xl border border-[var(--vnsg-border-default)] bg-[var(--vnsg-bg-canvas)] p-6">
-                <MapPin className="h-6 w-6 text-[var(--vnsg-brand-primary)]" />
-                <h3 className="mt-3 text-base font-bold">PWA Khảo sát &amp; GIS PostGIS</h3>
-                <p className="mt-2 text-sm text-[var(--vnsg-text-secondary)]">
-                  Khảo sát ngoại tuyến gắn Watermark GPS/UTC lên ảnh gốc, tìm TSSS theo bán kính PostGIS và yêu cầu tối thiểu 03 TSSS có bằng chứng theo TT 31/2024.
-                </p>
-              </article>
-              <article id="vnsg-shield" className="rounded-xl border border-[var(--vnsg-border-default)] bg-[var(--vnsg-bg-canvas)] p-6">
-                <Lock className="h-6 w-6 text-[var(--vnsg-brand-primary)]" />
-                <h3 className="mt-3 text-base font-bold">VNSG-Shield Core Tự cập nhật</h3>
-                <p className="mt-2 text-sm text-[var(--vnsg-text-secondary)]">
-                  Mã hóa Envelope AES-256-GCM xoay vòng khóa HKDF, Argon2id, chuỗi băm SHA-256 bất biến 10 năm, Dynamic Watermark và Adaptive Rule Engine hot-reload qua Redis.
-                </p>
-              </article>
+            <div>
+              <h1 className="text-3xl font-black leading-tight tracking-tight text-slate-900 sm:text-4xl lg:text-[42px]">
+                Hệ điều hành{' '}
+                <span className="bg-gradient-to-r from-[#1e3a8a] via-[#2f6fed] to-[#8c672b] bg-clip-text text-transparent">
+                  ĐỊNH GIÁ
+                </span>{' '}
+                Toàn Trình
+              </h1>
+              <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-600">
+                Nền tảng thẩm định giá khép kín chuẩn pháp lý Việt Nam: phân quyền Zero-Trust 6 vai
+                trò, tự động khóa Hard Gates 7 giai đoạn, tính giá số học Decimal không dùng Excel,
+                ký số Chứng thư QR Ed25519 và lưu trữ bất biến WORM 10 năm.
+              </p>
             </div>
-          </div>
-        </section>
 
-        <section id="checklist-5-nhom" className="mx-auto max-w-7xl px-6 py-14">
-          <h2 className="text-2xl font-extrabold">Ma trận Dynamic Checklist 5 Nhóm Tài sản chuẩn 2024</h2>
-          <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {Object.values(VNSG_CHECKLIST_RULES.templates).map((tpl) => (
-              <article
-                key={tpl.asset_class}
-                className="rounded-xl border border-[var(--vnsg-border-default)] bg-white p-5 shadow-[var(--vnsg-shadow-card)]"
-              >
-                <span className="rounded bg-[var(--vnsg-shield-badge-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--vnsg-shield-badge-text)]">
-                  {tpl.circular_ref}
+            {/* Iridescent Hologram Card (Inspired by Luxury Fintech Glass Reference) */}
+            <div className="vnsg-hologram-card rounded-[24px] p-6">
+              <div className="relative z-10 flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="h-14 w-14 overflow-hidden rounded-2xl border border-[#d9be8b]/80 bg-white/95 p-1 shadow-md">
+                    <Image
+                      src="/brand/logo-dinh-gia.png"
+                      alt="Biểu trưng Khiên Rồng ĐỊNH GIÁ"
+                      width={56}
+                      height={56}
+                      priority
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#8c672b]">
+                      VNSG-Shield Core
+                    </p>
+                    <p className="mt-0.5 text-lg font-black text-slate-900">
+                      Chứng thư &amp; Hồ sơ Số hóa
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full border border-white/90 bg-white/80 px-3 py-1 font-mono text-[11px] font-bold text-[#2f6fed]">
+                  RBAC • ZERO-TRUST
                 </span>
-                <h3 className="mt-2 text-base font-bold">{tpl.display_name}</h3>
-                <ul className="mt-3 space-y-1.5 text-xs text-[var(--vnsg-text-secondary)]">
-                  {tpl.items.slice(0, 4).map((it) => (
-                    <li key={it.code} className="flex items-start gap-1.5">
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--vnsg-sla-ok-text)]" />
-                      <span>{it.name}</span>
-                    </li>
-                  ))}
-                </ul>
-              </article>
-            ))}
-          </div>
-        </section>
+              </div>
 
-        <section className="border-t border-[var(--vnsg-border-default)] bg-white py-14">
-          <div className="mx-auto max-w-4xl px-6">
-            <h2 className="text-2xl font-extrabold">Câu hỏi Thường gặp về Tuân thủ Pháp lý 2024</h2>
-            <div className="mt-6 space-y-4">
-              {PUBLIC_FAQS.map((faq) => (
-                <article
-                  key={faq.question}
-                  className="rounded-xl border border-[var(--vnsg-border-default)] bg-[var(--vnsg-bg-canvas)] p-5"
-                >
-                  <h3 className="text-sm font-bold text-[var(--vnsg-text-primary)]">{faq.question}</h3>
-                  <p className="mt-2 text-sm text-[var(--vnsg-text-secondary)]">{faq.answer}</p>
-                </article>
-              ))}
+              <div className="relative z-10 mt-6 grid grid-cols-3 gap-3">
+                <div className="rounded-2xl border border-white/85 bg-white/65 p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Quy trình lõi</p>
+                  <p className="mt-1 text-lg font-black text-slate-900">7 Giai đoạn</p>
+                  <p className="text-[10px] font-bold text-emerald-700">Hard Gate tự động</p>
+                </div>
+                <div className="rounded-2xl border border-white/85 bg-white/65 p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Tài sản chuẩn hóa</p>
+                  <p className="mt-1 text-lg font-black text-slate-900">5 Nhóm TS</p>
+                  <p className="text-[10px] font-bold text-[#2f6fed]">4 PP Decimal</p>
+                </div>
+                <div className="rounded-2xl border border-white/85 bg-white/65 p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Lưu trữ pháp lý</p>
+                  <p className="mt-1 text-lg font-black text-slate-900">10 Năm</p>
+                  <p className="text-[10px] font-bold text-[#8c672b]">WORM SHA-256</p>
+                </div>
+              </div>
+
+              <div className="relative z-10 mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/75 pt-4">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <ShieldCheck className="h-4 w-4 text-[#2f6fed]" />
+                  Xác thực phân quyền chặt chẽ trước khi truy cập dữ liệu
+                </span>
+                <div className="flex items-center gap-2">
+                  <Link
+                    href="/faq"
+                    className="rounded-full bg-white/85 px-3.5 py-1.5 text-[11px] font-bold text-slate-700 shadow-sm hover:text-[#2f6fed]"
+                  >
+                    Xem FAQ 7 Giai đoạn
+                  </Link>
+                  <Link
+                    href="/verify"
+                    className="vnsg-cobalt-btn rounded-full px-3.5 py-1.5 text-[11px] font-bold"
+                  >
+                    Tra cứu QR
+                  </Link>
+                </div>
+              </div>
             </div>
-          </div>
-        </section>
-      </main>
+          </section>
 
-      <AiSalesWidget />
+          {/* Right Column: Strict Auth Frosted Card */}
+          <section className="lg:col-span-6">
+            <div className="vnsg-glass-card mx-auto w-full max-w-[500px] rounded-[26px] p-6 sm:p-8">
+              {/* Mode Switcher Pills */}
+              <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-white/90 bg-slate-100/75 p-1.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('LOGIN');
+                    setBanner(null);
+                  }}
+                  className={`rounded-xl py-2.5 transition ${
+                    mode === 'LOGIN'
+                      ? 'bg-white text-[#2f6fed] shadow-sm'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Đăng nhập
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('REGISTER');
+                    setBanner(null);
+                  }}
+                  className={`rounded-xl py-2.5 transition ${
+                    mode === 'REGISTER'
+                      ? 'bg-white text-[#2f6fed] shadow-sm'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Đăng ký Gmail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('FORGOT');
+                    setForgotStep(1);
+                    setBanner(null);
+                  }}
+                  className={`rounded-xl py-2.5 transition ${
+                    mode === 'FORGOT'
+                      ? 'bg-white text-[#2f6fed] shadow-sm'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Quên mật khẩu
+                </button>
+              </div>
+
+              {banner && (
+                <div
+                  className={`mt-4 flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs font-semibold ${
+                    banner.type === 'error'
+                      ? 'border-rose-200 bg-rose-50/95 text-rose-800'
+                      : banner.type === 'success'
+                        ? 'border-emerald-200 bg-emerald-50/95 text-emerald-800'
+                        : 'border-blue-200 bg-blue-50/95 text-blue-800'
+                  }`}
+                >
+                  {banner.type === 'error' ? (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  )}
+                  <span>{banner.text}</span>
+                </div>
+              )}
+
+              {/* MODE 1: STRICT RBAC LOGIN */}
+              {mode === 'LOGIN' && (
+                <form onSubmit={(e) => void handleLoginSubmit(e)} className="mt-6 space-y-4">
+                  <div>
+                    <h2 className="text-xl font-extrabold text-slate-900">
+                      Đăng nhập hệ thống ĐỊNH GIÁ
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Phiên làm việc được định tuyến tự động vào Dashboard theo vai trò phân quyền
+                      của bạn.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                      Địa chỉ Gmail đăng nhập
+                    </label>
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="email"
+                        required
+                        autoComplete="username"
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
+                        placeholder="tenban@gmail.com"
+                        className="vnsg-glass-input w-full rounded-2xl py-3 pl-10 pr-4 text-sm text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                      Mật khẩu
+                    </label>
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type={loginShowPw ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        autoComplete="current-password"
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Nhập mật khẩu bảo mật..."
+                        className="vnsg-glass-input w-full rounded-2xl py-3 pl-10 pr-11 text-sm text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setLoginShowPw((v) => !v)}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                        aria-label="Hiện hoặc ẩn mật khẩu"
+                      >
+                        {loginShowPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {mfaRequired && (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-[#1d4ed8]">
+                        Mã xác thực MFA TOTP (6 số từ Authenticator)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={mfaTotpCode}
+                        onChange={(e) => setMfaTotpCode(e.target.value.replace(/\D/g, ''))}
+                        placeholder="000000"
+                        className="vnsg-glass-input w-full rounded-2xl px-4 py-3 font-mono text-base font-bold tracking-[0.3em] text-slate-900"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pt-1">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-[#2f6fed] focus:ring-[#2f6fed]"
+                      />
+                      <span>Ghi nhớ mật khẩu &amp; đăng nhập (30 ngày)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('FORGOT');
+                        setForgotStep(1);
+                        setForgotEmail(loginEmail);
+                        setBanner(null);
+                      }}
+                      className="text-xs font-bold text-[#2f6fed] hover:underline"
+                    >
+                      Quên mật khẩu?
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="vnsg-cobalt-btn flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold disabled:opacity-60"
+                  >
+                    <span>{busy ? 'Đang xác thực phân quyền...' : 'Đăng nhập vào Dashboard'}</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+
+                  <p className="text-center text-xs text-slate-500">
+                    Chưa có tài khoản?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('REGISTER');
+                        setBanner(null);
+                      }}
+                      className="font-bold text-[#2f6fed] hover:underline"
+                    >
+                      Đăng ký ngay bằng Gmail
+                    </button>
+                  </p>
+                </form>
+              )}
+
+              {/* MODE 2: REGISTER WITH GMAIL */}
+              {mode === 'REGISTER' && (
+                <form onSubmit={(e) => void handleRegisterSubmit(e)} className="mt-5 space-y-3.5">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-slate-900">
+                      Đăng ký tài khoản bằng Gmail
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Cấp quyền Workspace tức thì theo đúng vai trò nghiệp vụ Thẩm định giá.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Họ và tên *
+                      </label>
+                      <input
+                        required
+                        value={regFullName}
+                        onChange={(e) => setRegFullName(e.target.value)}
+                        placeholder="Nguyễn Minh Tuấn"
+                        className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Địa chỉ Gmail (@gmail.com) *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        placeholder="tenban@gmail.com"
+                        className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Vai trò phân quyền (RBAC) *
+                    </label>
+                    <div className="relative">
+                      <UserCheck className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2f6fed]" />
+                      <select
+                        value={regRole}
+                        onChange={(e) => setRegRole(e.target.value as VnsgSelfRegisterRole)}
+                        className="vnsg-glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-xs font-semibold text-slate-900"
+                      >
+                        {REGISTER_ROLES.map((r) => (
+                          <option key={r.value} value={r.value}>
+                            {r.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {REGISTER_ROLES.find((r) => r.value === regRole)?.desc}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Tên Doanh nghiệp / Ngân hàng
+                      </label>
+                      <div className="relative">
+                        <Building2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          value={regCompanyName}
+                          onChange={(e) => setRegCompanyName(e.target.value)}
+                          placeholder="Công ty TĐG ABC"
+                          className="vnsg-glass-input w-full rounded-xl py-2.5 pl-8 pr-3 text-xs text-slate-900"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Mã tổ chức (Tenant)
+                      </label>
+                      <input
+                        value={regTenantCode}
+                        onChange={(e) => setRegTenantCode(e.target.value.toUpperCase())}
+                        placeholder="VNSG-DEFAULT"
+                        className="vnsg-glass-input w-full rounded-xl px-3 py-2.5 font-mono text-xs uppercase text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Mật khẩu mạnh *
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="VD: DinhGia@2026"
+                        className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Nhập lại mật khẩu *
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={regConfirmPw}
+                        onChange={(e) => setRegConfirmPw(e.target.value)}
+                        placeholder="Xác nhận mật khẩu"
+                        className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                    {[
+                      { ok: pwChecks.len, label: '≥ 8 ký tự' },
+                      { ok: pwChecks.upper, label: '1 chữ HOA' },
+                      { ok: pwChecks.lower, label: '1 chữ thường' },
+                      { ok: pwChecks.num, label: '1 chữ số' },
+                    ].map((c) => (
+                      <span
+                        key={c.label}
+                        className={`rounded-full px-2.5 py-0.5 ${
+                          c.ok
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {c.ok ? '✓' : '•'} {c.label}
+                      </span>
+                    ))}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="vnsg-cobalt-btn flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-bold disabled:opacity-60"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    <span>{busy ? 'Đang khởi tạo tài khoản...' : 'Tạo tài khoản Gmail & Vào Dashboard'}</span>
+                  </button>
+                </form>
+              )}
+
+              {/* MODE 3: FORGOT PASSWORD WITH GMAIL OTP */}
+              {mode === 'FORGOT' && (
+                <div className="mt-6">
+                  {forgotStep === 1 ? (
+                    <form onSubmit={(e) => void handleRequestOtp(e)} className="space-y-4">
+                      <div>
+                        <h2 className="text-lg font-extrabold text-slate-900">
+                          Khôi phục mật khẩu bằng OTP Gmail
+                        </h2>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Nhập địa chỉ Gmail đã đăng ký — hệ thống sẽ gửi mã OTP 6 chữ số (hiệu lực
+                          5 phút) trực tiếp về hộp thư Gmail của bạn.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                          Địa chỉ Gmail nhận mã OTP *
+                        </label>
+                        <div className="relative">
+                          <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="email"
+                            required
+                            value={forgotEmail}
+                            onChange={(e) => setForgotEmail(e.target.value)}
+                            placeholder="tenban@gmail.com"
+                            className="vnsg-glass-input w-full rounded-2xl py-3 pl-10 pr-4 text-sm text-slate-900"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="vnsg-cobalt-btn flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold disabled:opacity-60"
+                      >
+                        <KeyRound className="h-4 w-4" />
+                        <span>{busy ? 'Đang gửi mã OTP về Gmail...' : 'Gửi mã OTP 6 số về Gmail'}</span>
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={(e) => void handleResetWithOtp(e)} className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h2 className="text-lg font-extrabold text-slate-900">
+                            Nhập mã OTP &amp; Mật khẩu mới
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            Đã gửi OTP tới <strong className="text-slate-800">{forgotEmail}</strong>
+                          </p>
+                        </div>
+                        <span className="rounded-full bg-blue-50 px-2.5 py-1 font-mono text-xs font-bold text-[#2f6fed]">
+                          {Math.floor(otpCountdownSec / 60)}:
+                          {String(otpCountdownSec % 60).padStart(2, '0')}
+                        </span>
+                      </div>
+
+                      <div>
+                        <label className="mb-2 block text-xs font-bold text-slate-700">
+                          Mã OTP 6 chữ số từ Gmail *
+                        </label>
+                        <div className="grid grid-cols-6 gap-2">
+                          {otpDigits.map((digit, idx) => (
+                            <input
+                              key={idx}
+                              ref={(el) => {
+                                otpRefs.current[idx] = el;
+                              }}
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              value={digit}
+                              onChange={(e) => handleOtpChange(idx, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Backspace' && !digit && idx > 0) {
+                                  otpRefs.current[idx - 1]?.focus();
+                                }
+                              }}
+                              className="vnsg-glass-input h-12 rounded-xl text-center font-mono text-lg font-extrabold text-[#2f6fed]"
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-xs font-bold text-slate-700">
+                            Mật khẩu mới *
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            minLength={8}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder="Ít nhất 8 ký tự, Hoa+Thường+Số"
+                            className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-bold text-slate-700">
+                            Xác nhận mật khẩu mới *
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            minLength={8}
+                            value={confirmNewPassword}
+                            onChange={(e) => setConfirmNewPassword(e.target.value)}
+                            placeholder="Nhập lại mật khẩu mới"
+                            className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="vnsg-cobalt-btn flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-bold disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>{busy ? 'Đang xác thực OTP...' : 'Xác thực OTP & Đặt lại mật khẩu'}</span>
+                      </button>
+
+                      <div className="flex items-center justify-between text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setForgotStep(1)}
+                          className="font-semibold text-slate-500 hover:text-slate-900"
+                        >
+                          ← Đổi địa chỉ Gmail
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={(e) => void handleRequestOtp(e as unknown as FormEvent)}
+                          className="font-bold text-[#2f6fed] hover:underline"
+                        >
+                          Gửi lại mã OTP mới
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        </main>
+      </div>
     </div>
   );
 }

@@ -29,6 +29,51 @@ export class CertificatesService {
     private readonly shield: VnsgShieldService,
   ) {}
 
+  public async listTenantCertificates(tenantId: string) {
+    return this.prisma.vnsgCertificate.findMany({
+      where: { tenantId },
+      include: {
+        valuationCase: { select: { caseCode: true, assetName: true, assetClass: true, clientName: true } },
+        appraiserLicense: { select: { licenseNumber: true } },
+      },
+      orderBy: { issuedAt: 'desc' },
+    });
+  }
+
+  public async revokeCertificate(
+    tenantId: string,
+    certificateId: string,
+    actorUserId: string,
+    revocationReason: string,
+  ) {
+    const cert = await this.prisma.vnsgCertificate.findFirst({
+      where: { id: certificateId, tenantId },
+    });
+    if (!cert) {
+      throw new VnsgDomainException(HttpStatus.NOT_FOUND, 'CERTIFICATE_NOT_FOUND', 'Không tìm thấy Chứng thư.');
+    }
+    const updated = await this.prisma.vnsgCertificate.update({
+      where: { id: cert.id },
+      data: {
+        status: 'REVOKED',
+        revokedAt: new Date(),
+        revocationReason,
+      },
+    });
+    await this.shield.appendAuditRecord({
+      tenantId,
+      entityType: 'CERTIFICATE',
+      entityId: cert.id,
+      action: 'CERTIFICATE_REVOKED',
+      actorUserId,
+      payload: {
+        certificateNumber: cert.certificateNumber,
+        revocationReason,
+      },
+    });
+    return updated;
+  }
+
   public async issueCertificate(
     tenantId: string,
     actorUserId: string,

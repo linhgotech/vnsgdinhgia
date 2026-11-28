@@ -48,6 +48,13 @@ const EnvSchema = z.object({
     .default('local-dev-hmac-secret-valuos-vn'),
   NEXT_PUBLIC_SITE_URL: z.string().url().default('https://valuos.vn'),
   ALERT_WEBHOOK_URL: z.string().optional(),
+  SMTP_HOST: z.string().default('smtp.gmail.com'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM_NAME: z.string().default('ĐỊNH GIÁ Toàn Trình'),
+  RESEND_API_KEY: z.string().optional(),
+  RESEND_FROM_EMAIL: z.string().optional(),
 });
 
 export type VnsgEnv = z.infer<typeof EnvSchema> & {

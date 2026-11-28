@@ -2,8 +2,8 @@
 
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
-import { QrCode, Search, ShieldCheck } from 'lucide-react';
+import { QrCode, Search, ShieldCheck, CheckCircle2, Lock } from 'lucide-react';
+import { AppShell } from '@/components/layout/app-shell';
 
 export default function VerifyLandingPage() {
   const router = useRouter();
@@ -17,50 +17,66 @@ export default function VerifyLandingPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--vnsg-bg-canvas)] p-6">
-      <div className="w-full max-w-lg rounded-2xl border border-[var(--vnsg-border-default)] bg-white p-8 shadow-[var(--vnsg-shadow-card)]">
-        <div className="flex items-center gap-2 text-[var(--vnsg-brand-primary)]">
-          <ShieldCheck className="h-6 w-6" />
-          <span className="text-sm font-extrabold">VALUOS-VN • CỔNG XÁC THỰC CHỨNG THƯ QR</span>
-        </div>
-        <h1 className="mt-3 text-2xl font-extrabold text-[var(--vnsg-text-primary)]">
-          Tra cứu Chứng thư Thẩm định giá Thật / Giả trong 3 giây
-        </h1>
-        <p className="mt-2 text-sm text-[var(--vnsg-text-secondary)]">
-          Xác minh chữ ký mật mã Ed25519, trạng thái hiệu lực tối đa 06 tháng theo Luật Giá 16/2023 và thông tin thẻ Thẩm định viên hành nghề.
-        </p>
+    <AppShell
+      requireAuth={false}
+      title="Tra cứu QR Chứng thư Thẩm định giá"
+      subtitle="Xác thực thật / giả trong 3 giây bằng chữ ký mật mã Ed25519 & Chuỗi kiểm toán WORM 10 năm"
+    >
+      <div className="mx-auto max-w-2xl py-6">
+        <div className="vnsg-hologram-card rounded-[28px] p-7 sm:p-9">
+          <div className="relative z-10">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/90 bg-white/85 px-3.5 py-1.5 text-xs font-bold text-[#2f6fed]">
+              <ShieldCheck className="h-4 w-4" />
+              ĐỊNH GIÁ Toàn Trình • Cổng Xác thực Công khai
+            </div>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-3">
-          <label className="block text-xs font-bold text-[var(--vnsg-text-primary)]">
-            Nhập mã xác thực trên Chứng thư (VD: VNSG-DEMO-2026)
-          </label>
-          <div className="flex gap-2">
-            <input
-              required
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="VNSG-XXXXXXXXXXXX"
-              className="flex-1 rounded-lg border border-[var(--vnsg-border-strong)] px-3.5 py-2.5 font-mono text-sm"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--vnsg-brand-primary)] px-5 py-2.5 text-sm font-bold text-white hover:bg-[var(--vnsg-brand-primary-hover)]"
-            >
-              <Search className="h-4 w-4" />
-              Kiểm tra
-            </button>
+            <h2 className="mt-4 text-2xl font-black text-slate-900 sm:text-3xl">
+              Xác minh Chứng thư Thẩm định giá Chuẩn Luật Giá 16/2023
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+              Quét mã QR hoặc nhập mã xác thực in trên Chứng thư để kiểm tra chữ ký mật mã Ed25519,
+              hiệu lực tối đa 06 tháng và thẻ Thẩm định viên hành nghề Bộ Tài chính (NĐ 78/2024).
+            </p>
+
+            <form onSubmit={handleSubmit} className="mt-6 space-y-3">
+              <label className="block text-xs font-bold text-slate-700">
+                Mã xác thực Chứng thư (VD: VNSG-XXXXXXXXXXXX)
+              </label>
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <input
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="VNSG-XXXXXXXXXXXX"
+                  className="vnsg-glass-input flex-1 rounded-2xl px-4 py-3 font-mono text-sm font-bold text-slate-900"
+                />
+                <button
+                  type="submit"
+                  className="vnsg-cobalt-btn inline-flex items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-bold"
+                >
+                  <Search className="h-4 w-4" />
+                  Kiểm tra ngay
+                </button>
+              </div>
+            </form>
+
+            <div className="mt-6 grid grid-cols-1 gap-3 border-t border-white/75 pt-5 text-xs text-slate-600 sm:grid-cols-3">
+              <div className="flex items-center gap-2 rounded-2xl bg-white/65 px-3 py-2.5 font-semibold">
+                <QrCode className="h-4 w-4 text-[#2f6fed]" />
+                Chữ ký số Ed25519
+              </div>
+              <div className="flex items-center gap-2 rounded-2xl bg-white/65 px-3 py-2.5 font-semibold">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                Hiệu lực ≤ 06 tháng
+              </div>
+              <div className="flex items-center gap-2 rounded-2xl bg-white/65 px-3 py-2.5 font-semibold">
+                <Lock className="h-4 w-4 text-[#8c672b]" />
+                Ẩn giá trị bảo mật
+              </div>
+            </div>
           </div>
-        </form>
-
-        <div className="mt-6 flex items-center justify-between border-t border-[var(--vnsg-border-default)] pt-4 text-xs text-[var(--vnsg-text-muted)]">
-          <span className="inline-flex items-center gap-1">
-            <QrCode className="h-4 w-4" /> Bảo vệ bởi VNSG-Shield Ed25519
-          </span>
-          <Link href="/" className="font-bold text-[var(--vnsg-brand-primary)] hover:underline">
-            Về trang chủ
-          </Link>
         </div>
       </div>
-    </div>
+    </AppShell>
   );
 }

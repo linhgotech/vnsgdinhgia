@@ -696,6 +696,25 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- CreateTable (21. vnsg_auth_otps — Mã OTP 6 số gửi về Gmail)
+CREATE TABLE IF NOT EXISTS "public"."vnsg_auth_otps" (
+    "id" UUID NOT NULL,
+    "email" VARCHAR(255) NOT NULL,
+    "purpose" VARCHAR(32) NOT NULL,
+    "otp_hash" VARCHAR(64) NOT NULL,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "max_attempts" INTEGER NOT NULL DEFAULT 5,
+    "expires_at" TIMESTAMP(3) NOT NULL,
+    "consumed_at" TIMESTAMP(3),
+    "request_ip" VARCHAR(64),
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "vnsg_auth_otps_pkey" PRIMARY KEY ("id")
+);
+
+CREATE INDEX IF NOT EXISTS "vnsg_auth_otps_email_purpose_idx"
+  ON "public"."vnsg_auth_otps"("email", "purpose", "expires_at");
+
 -- ============================================================================
 -- POSTGIS GIST INDEXES, PGVECTOR HNSW, FTS GIN & RÀNG BUỘC PHÁP LÝ (TT 30-31/2024)
 -- ============================================================================

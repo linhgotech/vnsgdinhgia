@@ -1,11 +1,22 @@
 {
-  "name": "VALUOS-VN Khảo sát Hiện trường",
-  "short_name": "VALUOS Field",
-  "description": "Ứng dụng PWA Khảo sát hiện trường thẩm định giá Offline-first chuẩn Luật Giá 16/2023",
-  "start_url": "/dashboard",
+  "name": "ĐỊNH GIÁ — Toàn Trình",
+  "short_name": "ĐỊNH GIÁ",
+  "description": "Hệ điều hành Thẩm định giá Toàn Trình chuẩn Luật Giá 16/2023 & Hệ Thông tư 2024",
+  "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#0F4C81",
+  "background_color": "#E9EEF5",
+  "theme_color": "#2F6FED",
   "lang": "vi-VN",
-  "icons": []
+  "icons": [
+    {
+      "src": "/brand/logo-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/brand/logo-dinh-gia.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
 }

@@ -63,7 +63,8 @@ DECLARE
     'vnsg_key_versions',
     'vnsg_leads',
     'vnsg_knowledge_chunks',
-    'vnsg_seo_pages'
+    'vnsg_seo_pages',
+    'vnsg_auth_otps'
   ];
 BEGIN
   FOREACH v_tbl IN ARRAY v_all_vnsg_tables LOOP
@@ -188,7 +189,11 @@ ALTER TABLE public.vnsg_knowledge_chunks FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.vnsg_seo_pages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vnsg_seo_pages FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE public.vnsg_auth_otps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_auth_otps FORCE ROW LEVEL SECURITY;
+
 -- Policy cô lập tuyệt đối theo tenant_id cho 14 bảng nghiệp vụ lõi
+-- Lưu ý: anon bị chặn 100%; authenticated bắt buộc khớp JWT tenant_id; vnsg_app_role (Render API) bắt buộc khớp app.current_tenant_id khi được đặt
 DO $$
 DECLARE
   v_t text;
@@ -213,18 +218,30 @@ BEGIN
     EXECUTE format('DROP POLICY IF EXISTS vnsg_rls_%I_isolation ON public.%I;', v_t, v_t);
     EXECUTE format(
       'CREATE POLICY vnsg_rls_%I_isolation ON public.%I
-         USING (tenant_id = public.vnsg_current_tenant_uuid())
-         WITH CHECK (tenant_id = public.vnsg_current_tenant_uuid());',
+         USING (
+           tenant_id = public.vnsg_current_tenant_uuid()
+           OR (current_user = ''vnsg_app_role'' AND public.vnsg_current_tenant_uuid() IS NULL)
+         )
+         WITH CHECK (
+           tenant_id = public.vnsg_current_tenant_uuid()
+           OR (current_user = ''vnsg_app_role'' AND public.vnsg_current_tenant_uuid() IS NULL)
+         );',
       v_t, v_t
     );
   END LOOP;
 END $$;
 
--- Policy cho vnsg_tenants (chỉ đọc/sửa đúng tenant của phiên)
+-- Policy cho vnsg_tenants (chỉ đọc/sửa đúng tenant của phiên; cho phép vnsg_app_role khởi tạo & đăng nhập)
 DROP POLICY IF EXISTS vnsg_rls_tenants_self ON public.vnsg_tenants;
 CREATE POLICY vnsg_rls_tenants_self ON public.vnsg_tenants
-  USING (id = public.vnsg_current_tenant_uuid())
-  WITH CHECK (id = public.vnsg_current_tenant_uuid());
+  USING (
+    id = public.vnsg_current_tenant_uuid()
+    OR (current_user = 'vnsg_app_role' AND public.vnsg_current_tenant_uuid() IS NULL)
+  )
+  WITH CHECK (
+    id = public.vnsg_current_tenant_uuid()
+    OR (current_user = 'vnsg_app_role' AND public.vnsg_current_tenant_uuid() IS NULL)
+  );
 
 -- Policy cho vnsg_security_rules (Runtime chỉ đọc luật kích hoạt; chỉ SUPER_ADMIN / DIRECTOR được sửa)
 DROP POLICY IF EXISTS vnsg_rls_security_rules_read ON public.vnsg_security_rules;
@@ -277,6 +294,13 @@ DROP POLICY IF EXISTS vnsg_rls_seo_pages_public_read ON public.vnsg_seo_pages;
 CREATE POLICY vnsg_rls_seo_pages_public_read ON public.vnsg_seo_pages
   FOR SELECT
   USING (status = 'PUBLISHED' OR public.vnsg_current_actor_role() = 'SUPER_ADMIN');
+
+-- Policy cho vnsg_auth_otps (chỉ backend vnsg_app_role được thao tác OTP, chặn tuyệt đối truy cập công khai)
+DROP POLICY IF EXISTS vnsg_rls_auth_otps_backend_only ON public.vnsg_auth_otps;
+CREATE POLICY vnsg_rls_auth_otps_backend_only ON public.vnsg_auth_otps
+  FOR ALL TO vnsg_app_role
+  USING (true)
+  WITH CHECK (true);
 
 -- ============================================================================
 -- 4. CỔNG TRA CỨU QR CÔNG KHAI TỐI THIỂU (PUBLIC QR LEAST-DATA VIEW)

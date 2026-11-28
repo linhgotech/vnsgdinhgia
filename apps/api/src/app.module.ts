@@ -6,6 +6,7 @@ import { AdaptiveSecurityGuard } from './shield/adaptive-security.guard';
 import { VnsgShieldController } from './shield/shield.controller';
 import { AuthService } from './auth/auth.service';
 import { AuthController } from './auth/auth.controller';
+import { GmailMailerService } from './auth/gmail-mailer.service';
 import { StateMachineService } from './cases/state-machine.service';
 import { CasesService } from './cases/cases.service';
 import { CasesController } from './cases/cases.controller';
@@ -13,6 +14,10 @@ import { ChecklistsService } from './checklists/checklists.service';
 import { ChecklistsController } from './checklists/checklists.controller';
 import { ComparablesService } from './comparables/comparables.service';
 import { ComparablesController } from './comparables/comparables.controller';
+import { CalculationsService } from './calculations/calculations.service';
+import { CalculationsController } from './calculations/calculations.controller';
+import { GovernanceService } from './governance/governance.service';
+import { GovernanceController } from './governance/governance.controller';
 import { CertificatesService } from './certificates/certificates.service';
 import { CertificatesController } from './certificates/certificates.controller';
 import { GrowthService } from './growth/growth.service';
@@ -29,6 +34,8 @@ import { HealthController } from './health/health.controller';
     CasesController,
     ChecklistsController,
     ComparablesController,
+    CalculationsController,
+    GovernanceController,
     CertificatesController,
     GrowthController,
     SeoController,
@@ -40,11 +47,14 @@ import { HealthController } from './health/health.controller';
       provide: APP_GUARD,
       useClass: AdaptiveSecurityGuard,
     },
+    GmailMailerService,
     AuthService,
     StateMachineService,
     CasesService,
     ChecklistsService,
     ComparablesService,
+    CalculationsService,
+    GovernanceService,
     CertificatesService,
     GrowthService,
     SeoService,

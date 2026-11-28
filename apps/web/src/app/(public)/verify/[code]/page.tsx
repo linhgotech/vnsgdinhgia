@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { CheckCircle2, XCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, XCircle, AlertTriangle, ShieldCheck, ArrowLeft } from 'lucide-react';
+import { BrandLogo } from '@/components/brand/brand-logo';
 
 export const metadata: Metadata = {
   title: 'Kết quả Xác thực Chứng thư QR',
@@ -19,6 +20,7 @@ interface VerifyResult {
   validUntil?: string;
   pdfSha256Short?: string;
   legalBasis?: string;
+  revocationReason?: string | null;
 }
 
 async function fetchVerification(code: string, sig?: string): Promise<VerifyResult> {
@@ -35,14 +37,14 @@ async function fetchVerification(code: string, sig?: string): Promise<VerifyResu
       }
     }
   } catch {
-    // Fallback an toàn cho mã kiểm thử mẫu khi chưa nối DB
+    // Fallback an toàn khi API tạm ngủ
   }
 
   if (code.toUpperCase() === 'VNSG-DEMO-2026') {
     return {
       verificationState: 'VALID',
       certificateNumber: '2600001/CT-VNSG',
-      issuingFirm: 'Công ty TNHH Thẩm định giá VALUOS Việt Nam',
+      issuingFirm: 'Tổ chức Thẩm định giá ĐỊNH GIÁ Toàn Trình',
       issuingFirmTaxCode: '0312345678',
       appraiserName: 'Nguyễn Minh Tuấn',
       appraiserLicenseNumber: 'XIII18.1234',
@@ -75,10 +77,21 @@ export default async function PublicQrVerifyPage({
     result.verificationState === 'EXPIRED' || result.verificationState === 'REVOKED';
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--vnsg-bg-canvas)] p-6">
-      <main className="w-full max-w-xl rounded-2xl border border-[var(--vnsg-border-default)] bg-white p-8 shadow-[var(--vnsg-shadow-card)]">
+    <div className="flex min-h-screen flex-col items-center justify-center p-4 sm:p-6">
+      <main className="vnsg-glass-shell w-full max-w-xl rounded-[28px] p-6 sm:p-8">
+        <div className="mb-6 flex items-center justify-between">
+          <BrandLogo href="/" size="sm" />
+          <Link
+            href="/verify"
+            className="vnsg-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:text-[#2f6fed]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Tra cứu khác
+          </Link>
+        </div>
+
         <div
-          className={`flex items-center gap-3 rounded-xl border p-4 ${
+          className={`flex items-center gap-3 rounded-2xl border p-4 ${
             isValid
               ? 'border-[var(--vnsg-sla-ok-border)] bg-[var(--vnsg-sla-ok-bg)] text-[var(--vnsg-sla-ok-text)]'
               : isExpiredOrRevoked
@@ -108,40 +121,45 @@ export default async function PublicQrVerifyPage({
         </div>
 
         {result.certificateNumber ? (
-          <dl className="mt-6 space-y-3 text-sm">
-            <div className="flex justify-between border-b border-[var(--vnsg-border-default)] pb-2">
-              <dt className="text-[var(--vnsg-text-muted)]">Số Chứng thư</dt>
-              <dd className="font-mono font-bold">{result.certificateNumber}</dd>
+          <dl className="vnsg-glass-card mt-5 space-y-3 rounded-2xl p-5 text-sm">
+            <div className="flex justify-between border-b border-slate-200/70 pb-2.5">
+              <dt className="text-slate-500">Số Chứng thư</dt>
+              <dd className="font-mono font-extrabold text-[#2f6fed]">{result.certificateNumber}</dd>
             </div>
-            <div className="flex justify-between border-b border-[var(--vnsg-border-default)] pb-2">
-              <dt className="text-[var(--vnsg-text-muted)]">Đơn vị phát hành</dt>
-              <dd className="text-right font-semibold">{result.issuingFirm}</dd>
+            <div className="flex justify-between border-b border-slate-200/70 pb-2.5">
+              <dt className="text-slate-500">Đơn vị phát hành</dt>
+              <dd className="text-right font-bold text-slate-900">{result.issuingFirm}</dd>
             </div>
-            <div className="flex justify-between border-b border-[var(--vnsg-border-default)] pb-2">
-              <dt className="text-[var(--vnsg-text-muted)]">Thẩm định viên ký</dt>
-              <dd className="font-semibold">
+            <div className="flex justify-between border-b border-slate-200/70 pb-2.5">
+              <dt className="text-slate-500">Thẩm định viên ký</dt>
+              <dd className="font-semibold text-slate-900">
                 {result.appraiserName} (Thẻ: {result.appraiserLicenseNumber})
               </dd>
             </div>
-            <div className="flex justify-between border-b border-[var(--vnsg-border-default)] pb-2">
-              <dt className="text-[var(--vnsg-text-muted)]">Hiệu lực đến (≤ 06 tháng)</dt>
-              <dd className="font-mono font-semibold">{result.validUntil?.slice(0, 10)}</dd>
+            <div className="flex justify-between border-b border-slate-200/70 pb-2.5">
+              <dt className="text-slate-500">Hiệu lực đến (≤ 06 tháng)</dt>
+              <dd className="font-mono font-bold text-slate-900">{result.validUntil?.slice(0, 10)}</dd>
             </div>
-            <div className="flex justify-between border-b border-[var(--vnsg-border-default)] pb-2">
-              <dt className="text-[var(--vnsg-text-muted)]">Mã băm PDF SHA-256</dt>
-              <dd className="font-mono text-xs">{result.pdfSha256Short}</dd>
+            <div className="flex justify-between">
+              <dt className="text-slate-500">Mã băm PDF SHA-256</dt>
+              <dd className="font-mono text-xs text-slate-700">{result.pdfSha256Short}</dd>
             </div>
+            {result.revocationReason && (
+              <div className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                Lý do thu hồi: {result.revocationReason}
+              </div>
+            )}
           </dl>
         ) : (
-          <p className="mt-5 text-sm text-[var(--vnsg-text-secondary)]">{result.message}</p>
+          <p className="mt-5 text-sm text-slate-600">{result.message}</p>
         )}
 
         <div className="mt-6 flex items-center justify-between pt-2 text-xs">
-          <span className="inline-flex items-center gap-1 font-semibold text-[var(--vnsg-brand-primary)]">
-            <ShieldCheck className="h-4 w-4" /> Neo bất biến 10 năm WORM
+          <span className="inline-flex items-center gap-1.5 font-bold text-[#2f6fed]">
+            <ShieldCheck className="h-4 w-4" /> Neo bất biến 10 năm WORM • ĐỊNH GIÁ Toàn Trình
           </span>
-          <Link href="/verify" className="font-bold text-[var(--vnsg-brand-primary)] hover:underline">
-            Tra cứu mã khác
+          <Link href="/" className="font-bold text-slate-700 hover:text-[#2f6fed]">
+            Đăng nhập hệ thống
           </Link>
         </div>
       </main>

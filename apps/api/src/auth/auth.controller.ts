@@ -1,54 +1,162 @@
-import { Body, Controller, HttpStatus, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import {
+  ForgotPasswordOtpSchema,
+  LoginAuthSchema,
+  RegisterGmailSchema,
+  ResetPasswordWithOtpSchema,
+  VerifyOtpSchema,
+} from '@valuos/shared-types';
 import { buildSuccessEnvelope, VnsgDomainException } from '../common/envelope';
+import {
+  VnsgJwtAuthGuard,
+  type VnsgAuthenticatedRequest,
+} from './auth.guards';
 import { AuthService } from './auth.service';
-
-const LoginSchema = z.object({
-  tenantCode: z.string().min(2).max(64),
-  email: z.string().email(),
-  password: z.string().min(8).max(128),
-  mfaTotpCode: z.string().regex(/^\d{6}$/).optional(),
-});
 
 const RefreshSchema = z.object({
   refreshToken: z.string().min(20).optional(),
+});
+
+const EnableMfaSchema = z.object({
+  totpCode: z.string().regex(/^\d{6}$/, 'Mã TOTP bắt buộc đúng 6 chữ số.'),
 });
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  private setSessionCookies(res: Response, refreshToken: string, rememberMe: boolean): void {
+    const isProd = process.env.NODE_ENV === 'production';
+    const maxAgeMs = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+    const sameSite: 'none' | 'lax' = isProd ? 'none' : 'lax';
+
+    res.cookie('vnsg_refresh_token', refreshToken, {
+      httpOnly: true,
+      sameSite,
+      secure: isProd,
+      maxAge: maxAgeMs,
+      path: '/api/v1/auth',
+    });
+    res.cookie('vnsg_session', '1', {
+      httpOnly: true,
+      sameSite,
+      secure: isProd,
+      maxAge: maxAgeMs,
+      path: '/',
+    });
+  }
+
+  private clearSessionCookies(res: Response): void {
+    const isProd = process.env.NODE_ENV === 'production';
+    const sameSite: 'none' | 'lax' = isProd ? 'none' : 'lax';
+    res.clearCookie('vnsg_refresh_token', { httpOnly: true, sameSite, secure: isProd, path: '/api/v1/auth' });
+    res.clearCookie('vnsg_session', { httpOnly: true, sameSite, secure: isProd, path: '/' });
+  }
+
+  @Post('register')
+  public async register(
+    @Body() rawBody: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const parsed = RegisterGmailSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Thông tin đăng ký Gmail không hợp lệ.',
+        undefined,
+        { issues: parsed.error.issues },
+      );
+    }
+
+    const pair = await this.authService.registerWithGmail(parsed.data);
+    this.setSessionCookies(res, pair.refreshToken, pair.rememberMe);
+
+    return buildSuccessEnvelope({
+      accessToken: pair.accessToken,
+      expiresInSeconds: pair.expiresInSeconds,
+      rememberMe: pair.rememberMe,
+      user: pair.user,
+    });
+  }
+
   @Post('login')
   public async login(
     @Body() rawBody: unknown,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const parsed = LoginSchema.safeParse(rawBody);
+    const parsed = LoginAuthSchema.safeParse(rawBody);
     if (!parsed.success) {
       throw new VnsgDomainException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
-        'Dữ liệu đăng nhập không hợp lệ.',
+        parsed.error.issues[0]?.message ?? 'Dữ liệu đăng nhập không hợp lệ.',
         undefined,
         { issues: parsed.error.issues },
       );
     }
 
     const pair = await this.authService.login(parsed.data);
-    res.cookie('vnsg_refresh_token', pair.refreshToken, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: '/api/v1/auth',
-    });
+    this.setSessionCookies(res, pair.refreshToken, pair.rememberMe);
 
     return buildSuccessEnvelope({
       accessToken: pair.accessToken,
       expiresInSeconds: pair.expiresInSeconds,
+      rememberMe: pair.rememberMe,
       user: pair.user,
     });
+  }
+
+  @Post('forgot-password')
+  public async forgotPassword(@Req() req: Request, @Body() rawBody: unknown) {
+    const parsed = ForgotPasswordOtpSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Vui lòng nhập đúng địa chỉ Gmail (@gmail.com).',
+        undefined,
+        { issues: parsed.error.issues },
+      );
+    }
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
+    const result = await this.authService.requestPasswordResetOtp(parsed.data, ip);
+    return buildSuccessEnvelope(result);
+  }
+
+  @Post('verify-otp')
+  public async verifyOtp(@Body() rawBody: unknown) {
+    const parsed = VerifyOtpSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Mã OTP không hợp lệ.',
+        undefined,
+        { issues: parsed.error.issues },
+      );
+    }
+    const result = await this.authService.verifyOtpCode(parsed.data);
+    return buildSuccessEnvelope(result);
+  }
+
+  @Post('reset-password')
+  public async resetPassword(@Req() req: Request, @Body() rawBody: unknown) {
+    const parsed = ResetPasswordWithOtpSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Dữ liệu đặt lại mật khẩu không hợp lệ.',
+        undefined,
+        { issues: parsed.error.issues },
+      );
+    }
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
+    const result = await this.authService.resetPasswordWithOtp(parsed.data, ip);
+    return buildSuccessEnvelope(result);
   }
 
   @Post('refresh')
@@ -75,18 +183,55 @@ export class AuthController {
     }
 
     const pair = await this.authService.rotateRefreshToken(decodeURIComponent(refreshToken));
-    res.cookie('vnsg_refresh_token', pair.refreshToken, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: '/api/v1/auth',
-    });
+    this.setSessionCookies(res, pair.refreshToken, pair.rememberMe);
 
     return buildSuccessEnvelope({
       accessToken: pair.accessToken,
       expiresInSeconds: pair.expiresInSeconds,
+      rememberMe: pair.rememberMe,
       user: pair.user,
     });
+  }
+
+  @Post('logout')
+  public async logout(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.authService.logout(req.vnsgUser?.userId);
+    this.clearSessionCookies(res);
+    return buildSuccessEnvelope({ loggedOut: true });
+  }
+
+  @Get('me')
+  @UseGuards(VnsgJwtAuthGuard)
+  public async me(@Req() req: VnsgAuthenticatedRequest) {
+    const user = req.vnsgUser!;
+    const profile = await this.authService.getProfile(user.tenantId, user.userId);
+    return buildSuccessEnvelope(profile);
+  }
+
+  @Post('mfa/setup')
+  @UseGuards(VnsgJwtAuthGuard)
+  public async setupMfa(@Req() req: VnsgAuthenticatedRequest) {
+    const user = req.vnsgUser!;
+    const setup = await this.authService.setupMfa(user.tenantId, user.userId);
+    return buildSuccessEnvelope(setup);
+  }
+
+  @Post('mfa/enable')
+  @UseGuards(VnsgJwtAuthGuard)
+  public async enableMfa(@Req() req: VnsgAuthenticatedRequest, @Body() rawBody: unknown) {
+    const parsed = EnableMfaSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Mã TOTP không hợp lệ.',
+      );
+    }
+    const user = req.vnsgUser!;
+    const result = await this.authService.enableMfa(user.tenantId, user.userId, parsed.data.totpCode);
+    return buildSuccessEnvelope(result);
   }
 }

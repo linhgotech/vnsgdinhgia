@@ -519,3 +519,20 @@ model VnsgSeoPage {
   @@index([silo, status, isIndexable], map: "vnsg_seo_pages_sitemap_idx")
   @@map("vnsg_seo_pages")
 }
+
+// 21. vnsg_auth_otps — Mã OTP 6 số gửi về Gmail (Quên mật khẩu & Xác thực đăng ký)
+model VnsgAuthOtp {
+  id          String    @id @default(uuid()) @db.Uuid
+  email       String    @db.VarChar(255)
+  purpose     String    @db.VarChar(32)
+  otpHash     String    @map("otp_hash") @db.VarChar(64)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5) @map("max_attempts")
+  expiresAt   DateTime  @map("expires_at")
+  consumedAt  DateTime? @map("consumed_at")
+  requestIp   String?   @map("request_ip") @db.VarChar(64)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([email, purpose, expiresAt], map: "vnsg_auth_otps_email_purpose_idx")
+  @@map("vnsg_auth_otps")
+}

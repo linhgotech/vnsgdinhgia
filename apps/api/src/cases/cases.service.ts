@@ -260,4 +260,398 @@ export class CasesService {
       overrideJustification: payload.overrideJustification,
     });
   }
+
+  public async getDashboardSummary(tenantId: string, actorUserId: string, actorRole: VnsgUserRole) {
+    const [cases, certificatesCount] = await Promise.all([
+      this.prisma.vnsgValuationCase.findMany({
+        where: { tenantId },
+        include: {
+          checklistItems: { select: { isMandatory: true, status: true } },
+          comparableAssets: { select: { evidenceVerified: true } },
+          assignedAppraiser: { select: { id: true, fullName: true } },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      this.prisma.vnsgCertificate.count({ where: { tenantId, status: 'ISSUED' } }),
+    ]);
+
+    const stageCounts: Record<string, number> = {
+      STAGE_1_INTAKE_CONTRACT: 0,
+      STAGE_2_CHECKLIST_OCR: 0,
+      STAGE_3_FIELD_SURVEY: 0,
+      STAGE_4_MARKET_COMPDB: 0,
+      STAGE_5_CALCULATION_AUTODOC: 0,
+      STAGE_6_QA_SIGNING: 0,
+      STAGE_7_ARCHIVE_FLYWHEEL: 0,
+    };
+    const assetCounts: Record<string, number> = {
+      REAL_ESTATE: 0,
+      MACHINERY: 0,
+      VEHICLE: 0,
+      ENTERPRISE: 0,
+      INTANGIBLE: 0,
+    };
+
+    let onTrack = 0;
+    let warning = 0;
+    let breached = 0;
+    let totalConcludedVnd = 0;
+    let myAssignedCount = 0;
+
+    const bottlenecks: Array<{
+      caseId: string;
+      caseCode: string;
+      assetName: string;
+      slaState: VnsgSlaState;
+      reason: string;
+      stage: string;
+    }> = [];
+
+    for (const c of cases) {
+      stageCounts[c.currentStage] = (stageCounts[c.currentStage] ?? 0) + 1;
+      assetCounts[c.assetClass] = (assetCounts[c.assetClass] ?? 0) + 1;
+      if (c.assignedAppraiserId === actorUserId || c.createdByUserId === actorUserId) {
+        myAssignedCount += 1;
+      }
+      if (c.finalConcludedValueVnd) {
+        totalConcludedVnd += Number(c.finalConcludedValueVnd.toString());
+      }
+      const sla = this.computeSlaState(c.slaDeadlineAt, c.currentStage);
+      if (sla === 'BREACHED') breached += 1;
+      else if (sla === 'WARNING') warning += 1;
+      else onTrack += 1;
+
+      const missingMandatory = c.checklistItems.filter(
+        (i) => i.isMandatory && i.status !== 'VERIFIED' && i.status !== 'WAIVED_BY_DIRECTOR',
+      ).length;
+      const verifiedComps = c.comparableAssets.filter((x) => x.evidenceVerified).length;
+
+      if (sla === 'BREACHED' || sla === 'WARNING' || missingMandatory > 0 || (c.currentStage === 'STAGE_4_MARKET_COMPDB' && verifiedComps < 3)) {
+        const reason =
+          sla === 'BREACHED'
+            ? 'Hồ sơ quá hạn SLA — cần ưu tiên xử lý ngay'
+            : missingMandatory > 0
+              ? `Thiếu ${missingMandatory} tài liệu bắt buộc (Hard Gate Stage 2)`
+              : c.currentStage === 'STAGE_4_MARKET_COMPDB' && verifiedComps < 3
+                ? `Mới có ${verifiedComps}/3 TSSS có bằng chứng TT 31/2024`
+                : 'Cảnh báo sắp chạm ngưỡng SLA (< 20% thời gian còn lại)';
+        bottlenecks.push({
+          caseId: c.id,
+          caseCode: c.caseCode,
+          assetName: c.assetName,
+          slaState: sla,
+          reason,
+          stage: c.currentStage,
+        });
+      }
+    }
+
+    const totalCases = cases.length;
+    const slaComplianceRate =
+      totalCases === 0 ? 100 : Number((((totalCases - breached) / totalCases) * 100).toFixed(1));
+
+    return {
+      actorRole,
+      totalCases,
+      myAssignedCount,
+      certificatesCount,
+      totalConcludedBillionVnd: Number((totalConcludedVnd / 1_000_000_000).toFixed(2)),
+      slaComplianceRate,
+      slaBreakdown: { onTrack, warning, breached },
+      stageCounts,
+      assetCounts,
+      bottlenecks: bottlenecks.slice(0, 6),
+    };
+  }
+
+  public async runTier1QaAudit(tenantId: string, caseId: string, actorUserId: string) {
+    const record = await this.getCaseDetail(tenantId, caseId);
+    const checks: Array<{
+      code: string;
+      title: string;
+      passed: boolean;
+      detail: string;
+      legalRef: string;
+    }> = [];
+
+    checks.push({
+      code: 'QA_CONFLICT_LAW16',
+      title: 'Kiểm tra Xung đột lợi ích độc lập',
+      passed: record.conflictCheckPassed,
+      detail: record.conflictCheckPassed
+        ? 'Đã vượt qua bộ lọc xung đột lợi ích SHA-256.'
+        : 'Chưa hoàn tất kiểm tra xung đột lợi ích.',
+      legalRef: 'Luật Giá 16/2023/QH15',
+    });
+
+    const mandatoryItems = record.checklistItems.filter((i) => i.isMandatory);
+    const missingMandatory = mandatoryItems.filter(
+      (i) => i.status !== 'VERIFIED' && i.status !== 'WAIVED_BY_DIRECTOR',
+    );
+    checks.push({
+      code: 'QA_CHECKLIST_TT30',
+      title: 'Đầy đủ hồ sơ pháp lý bắt buộc',
+      passed: mandatoryItems.length > 0 && missingMandatory.length === 0,
+      detail:
+        missingMandatory.length === 0
+          ? `Đạt ${mandatoryItems.length}/${mandatoryItems.length} tài liệu pháp lý bắt buộc.`
+          : `Còn thiếu ${missingMandatory.length} tài liệu: ${missingMandatory.map((m) => m.itemCode).join(', ')}.`,
+      legalRef: 'Thông tư 30/2024/TT-BTC',
+    });
+
+    const latestInspection = record.fieldInspections[0];
+    const photos = Array.isArray(latestInspection?.photosMetadataJson)
+      ? (latestInspection.photosMetadataJson as Array<{ watermarkApplied?: boolean }>)
+      : [];
+    const watermarkedCount = photos.filter((p) => p.watermarkApplied).length;
+    const minPhotos = VNSG_LEGAL_THRESHOLDS.statutory_guardrails.min_field_survey_photos;
+    checks.push({
+      code: 'QA_FIELD_SURVEY_GPS',
+      title: 'Biên bản khảo sát hiện trường GPS & Ảnh Watermark',
+      passed: Boolean(latestInspection && latestInspection.guideSignatureKey && watermarkedCount >= minPhotos),
+      detail: latestInspection
+        ? `Đã có tọa độ GPS, ${watermarkedCount}/${minPhotos} ảnh Watermark và chữ ký người dẫn khảo sát (${latestInspection.guideFullName}).`
+        : 'Chưa đồng bộ biên bản khảo sát hiện trường PWA.',
+      legalRef: 'Thông tư 30/2024/TT-BTC',
+    });
+
+    const verifiedComps = record.comparableAssets.filter(
+      (c) => c.evidenceVerified && Boolean(c.evidenceUrl || c.evidenceStorageKey),
+    );
+    const minComps = VNSG_LEGAL_THRESHOLDS.statutory_guardrails.min_verified_comparables_tt31;
+    checks.push({
+      code: 'QA_COMPARABLES_TT31',
+      title: 'Tối thiểu 03 Tài sản so sánh có bằng chứng nguồn tin',
+      passed: verifiedComps.length >= minComps,
+      detail: `Hiện có ${verifiedComps.length}/${minComps} TSSS đạt chuẩn chứng cứ kiểm chứng nguồn tin.`,
+      legalRef: 'Thông tư 31/2024/TT-BTC',
+    });
+
+    const lockedSheet = record.calculationSheets.find((s) => s.isLocked);
+    const sheetAlerts = Array.isArray(lockedSheet?.complianceAlertsJson)
+      ? lockedSheet.complianceAlertsJson
+      : [];
+    const minJust = VNSG_LEGAL_THRESHOLDS.statutory_guardrails.override_justification_min_length;
+    const justOk =
+      sheetAlerts.length === 0 || (lockedSheet?.overrideJustification?.trim().length ?? 0) >= minJust;
+    checks.push({
+      code: 'QA_CALC_LOCKED_DECIMAL',
+      title: 'Bảng tính No-Excel (Decimal) đã chốt & Giải trình ngưỡng',
+      passed: Boolean(lockedSheet && justOk),
+      detail: lockedSheet
+        ? justOk
+          ? `Bảng tính v${lockedSheet.versionNo} (${lockedSheet.methodCode}) đã chốt giá ${Number(lockedSheet.concludedTotalValueVnd).toLocaleString('vi-VN')} VNĐ.`
+          : `Bảng tính có ${sheetAlerts.length} cảnh báo ngưỡng nhưng giải trình chưa đủ ${minJust} ký tự.`
+        : 'Chưa chốt (Lock) bảng tính No-Excel.',
+      legalRef: 'Thông tư 32 & 42/2024/TT-BTC',
+    });
+
+    const textToScan = `${record.valuationPurpose} ${lockedSheet?.overrideJustification ?? ''}`.toLowerCase();
+    const obsoleteDetected = ['11/2012', '126/2015', '145/2016'].some((tok) => textToScan.includes(tok));
+    checks.push({
+      code: 'QA_NO_OBSOLETE_LAW',
+      title: 'Rà soát trích dẫn văn bản hết hiệu lực',
+      passed: !obsoleteDetected,
+      detail: obsoleteDetected
+        ? 'Phát hiện trích dẫn văn bản cũ đã hết hiệu lực (Luật 11/2012 / TT 126/2015). Cần cập nhật theo Luật Giá 16/2023.'
+        : '100% viện dẫn tuân thủ Luật Giá 16/2023/QH15 & Hệ Thông tư 2024.',
+      legalRef: 'Luật Giá 16/2023/QH15',
+    });
+
+    const passedCount = checks.filter((c) => c.passed).length;
+    const scorePct = Math.round((passedCount / checks.length) * 100);
+    const overallPassed = passedCount === checks.length;
+
+    await this.prisma.vnsgApprovalLog.create({
+      data: {
+        tenantId,
+        caseId: record.id,
+        actorUserId,
+        actorRole: 'AI_COMPLIANCE_AUDITOR',
+        qaTier: 'TIER_1_AI_AUDIT',
+        action: overallPassed ? 'PASSED' : 'FLAGGED',
+        fromStage: record.currentStage,
+        toStage: record.currentStage,
+        findingsJson: checks.filter((c) => !c.passed) as unknown as object,
+        comments: `Điểm tuân thủ tự động Tầng 1: ${scorePct}% (${passedCount}/${checks.length} tiêu chí đạt).`,
+      },
+    });
+
+    return {
+      caseId: record.id,
+      caseCode: record.caseCode,
+      scorePct,
+      overallPassed,
+      checks,
+      auditedAtIso: new Date().toISOString(),
+    };
+  }
+
+  public async submitQaTier2Decision(
+    tenantId: string,
+    caseId: string,
+    actorUserId: string,
+    actorRole: VnsgUserRole,
+    input: {
+      decision: 'APPROVE_TIER2' | 'RETURN_FOR_REVISION';
+      returnToStage?: string;
+      comments: string;
+      findings: string[];
+    },
+  ) {
+    const valuationCase = await this.prisma.vnsgValuationCase.findFirst({
+      where: { id: caseId, tenantId },
+    });
+    if (!valuationCase) {
+      throw new VnsgDomainException(HttpStatus.NOT_FOUND, 'CASE_NOT_FOUND', 'Không tìm thấy hồ sơ.');
+    }
+    if (valuationCase.assignedAppraiserId && valuationCase.assignedAppraiserId === actorUserId) {
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'SOD_VIOLATION',
+        'Vi phạm Tách biệt trách nhiệm (SoD): Người thực hiện hồ sơ không được tự duyệt QA Tầng 2.',
+      );
+    }
+
+    if (input.decision === 'RETURN_FOR_REVISION') {
+      const targetStage = (input.returnToStage ?? 'STAGE_5_CALCULATION_AUTODOC') as never;
+      return this.stateMachine.transitionCaseStage({
+        tenantId,
+        caseId,
+        targetStage,
+        actorUserId,
+        actorRole,
+        notes: `${input.comments}${input.findings.length > 0 ? ` | Lỗi cần sửa: ${input.findings.join('; ')}` : ''}`,
+      });
+    }
+
+    const log = await this.prisma.vnsgApprovalLog.create({
+      data: {
+        tenantId,
+        caseId,
+        actorUserId,
+        actorRole,
+        qaTier: 'TIER_2_QC_REVIEW',
+        action: 'APPROVED',
+        fromStage: valuationCase.currentStage,
+        toStage: valuationCase.currentStage,
+        findingsJson: input.findings as unknown as object,
+        comments: input.comments,
+      },
+    });
+
+    const audit = await this.shield.appendAuditRecord({
+      tenantId,
+      entityType: 'QA_APPROVAL',
+      entityId: log.id,
+      action: 'QA_TIER2_APPROVED',
+      actorUserId,
+      payload: { caseId, actorRole, comments: input.comments },
+    });
+
+    return { approvalLog: log, auditRecordHash: audit.recordHash };
+  }
+
+  public async getCaseAuditChain(tenantId: string, caseId: string) {
+    const rows = await this.prisma.vnsgAuditHashChain.findMany({
+      where: {
+        tenantId,
+        OR: [{ entityId: caseId }, { payloadJson: { path: ['caseId'], equals: caseId } }],
+      },
+      orderBy: { sequenceNo: 'asc' },
+    });
+
+    const mapped = rows.map((r) => ({
+      tenantId: r.tenantId,
+      sequenceNo: Number(r.sequenceNo),
+      entityType: r.entityType,
+      entityId: r.entityId,
+      action: r.action,
+      actorUserId: r.actorUserId,
+      payload: (r.payloadJson ?? {}) as Record<string, unknown>,
+      createdAtIso: r.createdAt.toISOString(),
+      prevHash: r.prevHash,
+      recordHash: r.recordHash,
+    }));
+
+    return {
+      caseId,
+      totalRecords: mapped.length,
+      records: mapped,
+    };
+  }
+
+  public async buildAutoDocReportPreview(tenantId: string, caseId: string) {
+    const detail = await this.getCaseDetail(tenantId, caseId);
+    const tenant = await this.prisma.vnsgTenant.findUnique({ where: { id: tenantId } });
+    const lockedSheet = detail.calculationSheets.find((s) => s.isLocked) ?? detail.calculationSheets[0] ?? null;
+    const latestCert = detail.certificates[0] ?? null;
+
+    return {
+      generatedAtIso: new Date().toISOString(),
+      standardRef: 'Thông tư 30/2024/TT-BTC • Luật Giá 16/2023/QH15',
+      firm: {
+        legalName: tenant?.legalName ?? 'Doanh nghiệp Thẩm định giá ĐỊNH GIÁ Toàn Trình',
+        taxCode: tenant?.taxCode ?? '',
+        mofCertificateNo: tenant?.mofCertificateNo ?? '',
+      },
+      caseInfo: {
+        caseCode: detail.caseCode,
+        assetClass: detail.assetClass,
+        assetName: detail.assetName,
+        addressFull: detail.assetProfile?.addressFull ?? '',
+        valuationPurpose: detail.valuationPurpose,
+        valuationDate: detail.valuationDate.toISOString(),
+        clientName: detail.clientName,
+        currentStage: detail.currentStage,
+      },
+      checklistSummary: detail.checklistItems.map((i) => ({
+        itemCode: i.itemCode,
+        itemName: i.itemName,
+        status: i.status,
+        isMandatory: i.isMandatory,
+      })),
+      fieldInspection: detail.fieldInspections[0]
+        ? {
+            latitude: detail.fieldInspections[0].latitude.toString(),
+            longitude: detail.fieldInspections[0].longitude.toString(),
+            gpsAccuracyMeters: detail.fieldInspections[0].gpsAccuracyMeters.toString(),
+            guideFullName: detail.fieldInspections[0].guideFullName,
+            inspectedAt: detail.fieldInspections[0].inspectedAt.toISOString(),
+            fieldNotes: detail.fieldInspections[0].fieldNotes,
+          }
+        : null,
+      comparables: detail.comparableAssets.map((c) => ({
+        title: c.title,
+        addressText: c.addressText,
+        transactionPriceVnd: c.transactionPriceVnd.toString(),
+        areaOrUnit: c.areaOrUnit.toString(),
+        unitPriceVnd: c.unitPriceVnd.toString(),
+        sourceType: c.sourceType,
+        evidenceVerified: c.evidenceVerified,
+      })),
+      calculation: lockedSheet
+        ? {
+            versionNo: lockedSheet.versionNo,
+            methodCode: lockedSheet.methodCode,
+            isLocked: lockedSheet.isLocked,
+            concludedUnitPriceVnd: lockedSheet.concludedUnitPriceVnd?.toString() ?? null,
+            concludedTotalValueVnd: lockedSheet.concludedTotalValueVnd.toString(),
+            overrideJustification: lockedSheet.overrideJustification,
+            outputResult: lockedSheet.outputResultJson,
+          }
+        : null,
+      certificate: latestCert
+        ? {
+            certificateNumber: latestCert.certificateNumber,
+            verificationCode: latestCert.verificationCode,
+            issuedAt: latestCert.issuedAt.toISOString(),
+            validUntil: latestCert.validUntil.toISOString(),
+            wormRetentionUntil: latestCert.wormRetentionUntil.toISOString(),
+            status: latestCert.status,
+            pdfSha256: latestCert.pdfSha256,
+          }
+        : null,
+    };
+  }
 }

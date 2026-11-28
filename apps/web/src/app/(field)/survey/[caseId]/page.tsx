@@ -93,7 +93,7 @@ export default function FieldSurveyPwaPage() {
         ctx.fillStyle = '#FFFFFF';
         ctx.font = 'bold 14px monospace';
         ctx.fillText(
-          `VALUOS-VN FIELD | CASE: ${caseId} | ANGLE: ${angleCode}`,
+          `ĐỊNH GIÁ TOÀN TRÌNH | CASE: ${caseId} | ANGLE: ${angleCode}`,
           12,
           canvas.height - 36,
         );

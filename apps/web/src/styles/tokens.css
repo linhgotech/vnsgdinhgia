@@ -1,48 +1,54 @@
-/* VALUOS-VN Design System Tokens — Synchronized 100% with docs/design/04-design-tokens.json */
+/* ĐỊNH GIÁ — Toàn Trình | Luxury Frosted Pearl Glassmorphism Design System */
 :root {
-  --vnsg-bg-canvas: #F8FAFC;
-  --vnsg-bg-surface: #FFFFFF;
-  --vnsg-bg-subtle: #F1F5F9;
-  --vnsg-border-default: #E2E8F0;
-  --vnsg-border-strong: #CBD5E1;
+  --vnsg-bg-canvas: #e9eef5;
+  --vnsg-bg-surface: rgba(255, 255, 255, 0.74);
+  --vnsg-bg-subtle: rgba(241, 245, 249, 0.72);
+  --vnsg-border-default: rgba(255, 255, 255, 0.85);
+  --vnsg-border-strong: rgba(203, 213, 225, 0.85);
 
-  --vnsg-text-primary: #0F172A;
+  --vnsg-text-primary: #0f172a;
   --vnsg-text-secondary: #334155;
-  --vnsg-text-muted: #475569;
+  --vnsg-text-muted: #64748b;
 
-  --vnsg-brand-primary: #0F4C81;
-  --vnsg-brand-primary-hover: #0B3A63;
-  --vnsg-brand-accent: #0284C7;
+  /* Fintech Luminous Cobalt + Imperial Champagne Gold */
+  --vnsg-brand-primary: #2f6fed;
+  --vnsg-brand-primary-hover: #1d57d1;
+  --vnsg-brand-accent: #5b92ff;
+  --vnsg-brand-gold: #b68d4c;
+  --vnsg-brand-gold-deep: #8c672b;
+  --vnsg-brand-gold-soft: rgba(212, 175, 106, 0.16);
 
-  /* SLA Status Tokens (WCAG AA >= 4.5:1) */
-  --vnsg-sla-ok-bg: #DCFCE7;
-  --vnsg-sla-ok-text: #166534;
-  --vnsg-sla-ok-border: #86EFAC;
+  /* SLA Status Tokens (WCAG AA >= 4.5:1 on Frosted Glass) */
+  --vnsg-sla-ok-bg: rgba(220, 252, 231, 0.88);
+  --vnsg-sla-ok-text: #15803d;
+  --vnsg-sla-ok-border: rgba(134, 239, 172, 0.9);
 
-  --vnsg-sla-warn-bg: #FEF3C7;
-  --vnsg-sla-warn-text: #92400E;
-  --vnsg-sla-warn-border: #FCD34D;
+  --vnsg-sla-warn-bg: rgba(254, 243, 199, 0.9);
+  --vnsg-sla-warn-text: #a16207;
+  --vnsg-sla-warn-border: rgba(252, 211, 77, 0.9);
 
-  --vnsg-sla-breach-bg: #FEE2E2;
-  --vnsg-sla-breach-text: #991B1B;
-  --vnsg-sla-breach-border: #FCA5A5;
+  --vnsg-sla-breach-bg: rgba(254, 226, 226, 0.9);
+  --vnsg-sla-breach-text: #b91c1c;
+  --vnsg-sla-breach-border: rgba(252, 165, 165, 0.9);
 
   /* Legal Guardrail & OCR Tokens */
-  --vnsg-legal-lock-bg: #FFF1F2;
-  --vnsg-legal-lock-text: #9F1239;
-  --vnsg-ocr-review-bg: #FFEDD5;
-  --vnsg-ocr-review-text: #9A3412;
-  --vnsg-shield-badge-bg: #EFF6FF;
-  --vnsg-shield-badge-text: #1E40AF;
+  --vnsg-legal-lock-bg: rgba(255, 241, 242, 0.92);
+  --vnsg-legal-lock-text: #9f1239;
+  --vnsg-ocr-review-bg: rgba(255, 237, 213, 0.92);
+  --vnsg-ocr-review-text: #9a3412;
+  --vnsg-shield-badge-bg: rgba(239, 246, 255, 0.92);
+  --vnsg-shield-badge-text: #1d4ed8;
 
   /* Typography */
-  --vnsg-font-sans: 'Be Vietnam Pro', 'Inter', system-ui, -apple-system, sans-serif;
-  --vnsg-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --vnsg-font-sans: 'Be Vietnam Pro', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --vnsg-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Layout & Elevation */
-  --vnsg-radius-sm: 6px;
-  --vnsg-radius-md: 10px;
-  --vnsg-radius-lg: 14px;
-  --vnsg-shadow-card: 0 1px 3px 0 rgba(15, 23, 42, 0.08), 0 1px 2px -1px rgba(15, 23, 42, 0.06);
-  --vnsg-shadow-floating: 0 12px 32px -4px rgba(15, 23, 42, 0.14);
+  /* Elevation & Glass Radii */
+  --vnsg-radius-sm: 10px;
+  --vnsg-radius-md: 16px;
+  --vnsg-radius-lg: 22px;
+  --vnsg-radius-xl: 28px;
+  --vnsg-shadow-card: 0 12px 32px -12px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --vnsg-shadow-shell: 0 28px 72px -18px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --vnsg-shadow-floating: 0 16px 40px -10px rgba(47, 111, 237, 0.25);
 }
