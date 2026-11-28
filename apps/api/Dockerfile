@@ -44,6 +44,6 @@ COPY --from=builder --chown=vnsg:vnsg /app/apps/api/package.json ./apps/api/pack
 USER vnsg
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:4000/api/v1/health || exit 1
+  CMD curl -fsS "http://127.0.0.1:${PORT:-4000}/api/v1/health" || exit 1
 
 CMD ["node", "apps/api/dist/main.js"]

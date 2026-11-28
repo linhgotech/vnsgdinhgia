@@ -51,13 +51,37 @@ export class VnsgShieldService implements OnModuleInit, OnModuleDestroy {
     }
     try {
       await this.reloadRulesFromDatabase();
-      this.redisSub = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
-      this.redisPub = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+      const redisUrl = env.REDIS_URL.trim();
+      const skipLocalRedisInProd =
+        !redisUrl ||
+        (env.NODE_ENV === 'production' &&
+          (redisUrl.includes('localhost') || redisUrl.includes('127.0.0.1')));
+      if (skipLocalRedisInProd) {
+        return;
+      }
+      const redisOpts = {
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
+        retryStrategy: (times: number) => (times > 3 ? null : Math.min(times * 500, 2000)),
+      };
+      this.redisSub = new Redis(redisUrl, redisOpts);
+      this.redisPub = new Redis(redisUrl, redisOpts);
+      this.redisSub.on('error', () => undefined);
+      this.redisPub.on('error', () => undefined);
       await this.redisSub.connect();
       await this.redisPub.connect();
       await this.ruleEngine.attachRedisHotReload(this.redisSub, () => this.fetchRulesFromDatabase());
     } catch {
-      // Fallback an toàn giữ DEFAULT_VNSG_SECURITY_RULES khi Redis chưa khởi chạy ở local dev
+      // Fallback an toàn giữ luật DB / DEFAULT_VNSG_SECURITY_RULES khi chạy không có Redis (vd: Render Free Web Service)
+      if (this.redisSub) {
+        this.redisSub.disconnect();
+        this.redisSub = null;
+      }
+      if (this.redisPub) {
+        this.redisPub.disconnect();
+        this.redisPub = null;
+      }
     }
   }
 

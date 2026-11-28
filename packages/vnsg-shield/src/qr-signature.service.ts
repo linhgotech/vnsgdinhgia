@@ -25,13 +25,22 @@ export function generateEd25519KeyPair(): Ed25519KeyPairPem {
   };
 }
 
+function normalizePemString(pem: string): string {
+  return pem.trim().replace(/^["']|["']$/g, '').replace(/\\n/g, '\n');
+}
+
 export class QrSignatureService {
   private readonly privateKey: crypto.KeyObject;
   private readonly publicKey: crypto.KeyObject;
 
   constructor(keys?: Ed25519KeyPairPem) {
     const resolved =
-      keys && keys.privateKeyPem && keys.publicKeyPem ? keys : generateEd25519KeyPair();
+      keys && keys.privateKeyPem && keys.publicKeyPem
+        ? {
+            privateKeyPem: normalizePemString(keys.privateKeyPem),
+            publicKeyPem: normalizePemString(keys.publicKeyPem),
+          }
+        : generateEd25519KeyPair();
     this.privateKey = crypto.createPrivateKey(resolved.privateKeyPem);
     this.publicKey = crypto.createPublicKey(resolved.publicKeyPem);
   }
