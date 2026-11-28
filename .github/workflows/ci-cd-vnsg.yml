@@ -56,7 +56,7 @@ jobs:
         run: pnpm test
 
   python_worker_tests:
-    name: Python 3.12 Decimal Calc, OCR & Auditor Pytest
+    name: Python 3.12 Decimal Calc, OCR, HMAC & Auditor Pytest
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,39 +71,58 @@ jobs:
         run: pytest -v tests/
 
   security_scanners:
-    name: SAST (CodeQL/Semgrep), Secret Scan (Gitleaks) & CVE (Trivy)
+    name: SAST (Semgrep), Secret Scan (Gitleaks CLI) & CVE (Trivy CLI)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Gitleaks Secret Scan
-        uses: gitleaks/gitleaks-action@v2
+      - name: Gitleaks CLI Secret Scan
+        run: |
+          GITLEAKS_VERSION="8.24.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          chmod +x /tmp/gitleaks
+          /tmp/gitleaks detect --source="." --config=".gitleaks.toml" --verbose --redact
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Native Semgrep SAST (OWASP TypeScript & Python)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          pip install --no-cache-dir semgrep
+          semgrep scan \
+            --config p/owasp-top-ten \
+            --config p/typescript \
+            --config p/python \
+            --exclude="node_modules" \
+            --exclude=".next" \
+            --exclude="dist" \
+            --exclude="apps/api/test" \
+            --exclude="apps/ai-worker/tests" \
+            --exclude="tests" \
+            --error
 
-      - name: Semgrep SAST (OWASP TypeScript & Python)
-        uses: semgrep/semgrep-action@v1
-        with:
-          config: >-
-            p/owasp-top-ten
-            p/typescript
-            p/python
-
-      - name: Trivy Filesystem Vulnerability Scan (CRITICAL/HIGH)
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          severity: CRITICAL,HIGH
-          exit-code: "0"
+      - name: Trivy CLI Filesystem Vulnerability Scan (CRITICAL/HIGH)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget apt-transport-https gnupg lsb-release
+          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq trivy
+          trivy fs --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --skip-dirs node_modules,.next,dist --exit-code 1 .
 
   deploy_production:
     name: Zero-Downtime Deploy (Supabase -> Render -> Vercel)
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: [quality_and_guards, python_worker_tests, security_scanners]
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: actions/checkout@v4
 

@@ -23,7 +23,7 @@ RUN pnpm --filter @valuos/shared-types build \
  && pnpm --filter @valuos/api build
 
 FROM node:22-alpine AS runner
-RUN apk add --no-cache openssl curl \
+RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl curl \
  && addgroup -S vnsg && adduser -S vnsg -G vnsg
 WORKDIR /app
 ENV NODE_ENV=production

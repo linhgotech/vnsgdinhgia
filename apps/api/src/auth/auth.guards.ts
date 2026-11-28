@@ -43,7 +43,9 @@ export class VnsgJwtAuthGuard implements CanActivate {
     const token = authHeader.slice(7).trim();
     try {
       const env = getVnsgEnv();
-      const decoded = jwt.verify(token, env.VNSG_JWT_SECRET) as AuthenticatedVnsgUser;
+      const decoded = jwt.verify(token, env.VNSG_JWT_SECRET, {
+        algorithms: ['HS256'],
+      }) as AuthenticatedVnsgUser;
       if (!decoded.userId || !decoded.tenantId || !decoded.role) {
         throw new Error('Malformed token claims');
       }

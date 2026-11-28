@@ -44,11 +44,17 @@ export default function PublicHomePage() {
     <div className="min-h-screen bg-[var(--vnsg-bg-canvas)] text-[var(--vnsg-text-primary)]">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(orgSoftwareSchema) }}
+        // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(orgSoftwareSchema).replace(/</g, '\\u003c'),
+        }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(faqSchema).replace(/</g, '\\u003c'),
+        }}
       />
 
       <header className="sticky top-0 z-30 border-b border-[var(--vnsg-border-default)] bg-white/95 backdrop-blur">

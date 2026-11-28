@@ -50,6 +50,8 @@ export function generateTotpCode(
   counterBuf.writeUInt32BE(counter >>> 0, 4);
 
   const key = decodeBase32(base32Secret);
+  // RFC 6238 TOTP chuẩn yêu cầu HMAC-SHA1 tương thích Google/Microsoft Authenticator
+  // nosemgrep: javascript.lang.security.audit.weak-crypto
   const hmac = crypto.createHmac('sha1', key).update(counterBuf).digest();
   const offset = hmac[hmac.length - 1] & 0x0f;
   const binary =

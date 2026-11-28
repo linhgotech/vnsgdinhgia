@@ -115,7 +115,9 @@ export class AuthService {
     const env = getVnsgEnv();
     let payload: { userId: string; tenantId: string; family: string };
     try {
-      payload = jwt.verify(refreshToken, env.VNSG_JWT_REFRESH_SECRET) as {
+      payload = jwt.verify(refreshToken, env.VNSG_JWT_REFRESH_SECRET, {
+        algorithms: ['HS256'],
+      }) as {
         userId: string;
         tenantId: string;
         family: string;
@@ -208,14 +210,14 @@ export class AuthService {
         mfaVerified: user.mfaVerified,
       },
       env.VNSG_JWT_SECRET,
-      { expiresIn: expiresInSeconds },
+      { algorithm: 'HS256', expiresIn: expiresInSeconds },
     );
 
     const family = crypto.randomUUID();
     const refreshToken = jwt.sign(
       { userId: user.id, tenantId: user.tenantId, family },
       env.VNSG_JWT_REFRESH_SECRET,
-      { expiresIn: '7d' },
+      { algorithm: 'HS256', expiresIn: '7d' },
     );
 
     await this.prisma.vnsgUser.update({

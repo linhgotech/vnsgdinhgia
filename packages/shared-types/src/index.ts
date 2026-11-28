@@ -140,7 +140,7 @@ export type TransitionStageDto = z.infer<typeof TransitionStageSchema>;
 export const UpdateChecklistItemSchema = z.object({
   status: VnsgChecklistStatusEnum,
   fileStorageKey: z.string().max(500).optional(),
-  ocrExtractedJson: z.record(z.unknown()).optional(),
+  ocrExtractedJson: z.record(z.string(), z.unknown()).optional(),
   ocrConfidenceScore: z.number().min(0).max(1).optional(),
   rejectionReason: z.string().min(5).max(1000).optional(),
   waiverReason: z.string().min(15).max(1000).optional(),

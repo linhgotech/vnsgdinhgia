@@ -4,7 +4,7 @@ services:
     container_name: vnsg_postgres
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres_dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-valuos_local_dev_only}
       POSTGRES_DB: valuos_vnsg
     ports:
       - "5432:5432"
@@ -52,8 +52,8 @@ services:
     environment:
       NODE_ENV: development
       PORT: "4000"
-      DATABASE_URL: postgresql://postgres:postgres_dev_password@postgres:5432/valuos_vnsg?schema=public
-      DIRECT_URL: postgresql://postgres:postgres_dev_password@postgres:5432/valuos_vnsg?schema=public
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-valuos_local_dev_only}@postgres:5432/valuos_vnsg?schema=public
+      DIRECT_URL: postgresql://postgres:${POSTGRES_PASSWORD:-valuos_local_dev_only}@postgres:5432/valuos_vnsg?schema=public
       REDIS_URL: redis://redis:6379
       AI_WORKER_URL: http://ai-worker:8000
       AI_WORKER_INTERNAL_TOKEN: ${AI_WORKER_INTERNAL_TOKEN:-local-dev-ai-worker-token-only}

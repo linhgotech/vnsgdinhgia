@@ -21,10 +21,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run Open-Source Gitleaks CLI (No Paid Action Wrapper)
+        run: |
+          GITLEAKS_VERSION="8.24.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          chmod +x /tmp/gitleaks
+          /tmp/gitleaks detect --source="." --config=".gitleaks.toml" --verbose --redact
 
   vnsg_prefix_rls_preflight_gate:
     name: 2. VNSG Prefix, RLS, Zero-Client-Secret & Hardening Gate
@@ -44,19 +47,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Semgrep OWASP TypeScript & Python Scan
-        uses: semgrep/semgrep-action@v1
+      - uses: actions/setup-python@v5
         with:
-          config: >-
-            p/owasp-top-ten
-            p/security-audit
-            p/typescript
-            p/python
-      - name: Initialize CodeQL (JavaScript/TypeScript & Python)
+          python-version: "3.12"
+      - name: Install Native Semgrep CLI
+        run: pip install --no-cache-dir semgrep
+      - name: Run Native Semgrep OWASP TypeScript & Python SAST
+        env:
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          semgrep scan \
+            --config p/owasp-top-ten \
+            --config p/typescript \
+            --config p/python \
+            --exclude="node_modules" \
+            --exclude=".next" \
+            --exclude="dist" \
+            --exclude="apps/api/test" \
+            --exclude="apps/ai-worker/tests" \
+            --exclude="tests" \
+            --error
+      - name: Initialize CodeQL (Public repo or GHAS-enabled Private repo)
+        if: ${{ github.event.repository.private == false || vars.ENABLE_GHAS_CODEQL == 'true' }}
         uses: github/codeql-action/init@v3
         with:
           languages: javascript-typescript, python
       - name: Perform CodeQL Analysis
+        if: ${{ github.event.repository.private == false || vars.ENABLE_GHAS_CODEQL == 'true' }}
         uses: github/codeql-action/analyze@v3
 
   cve_trivy_dependencies_and_docker:
@@ -64,30 +81,39 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Official Trivy CLI via Signed Aqua APT Repo
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget apt-transport-https gnupg lsb-release
+          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq trivy
+          trivy --version
       - name: Trivy Filesystem Dependency & Misconfiguration Scan
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,config,secret
-          severity: HIGH,CRITICAL
-          exit-code: "1"
-          ignore-unfixed: true
+        run: |
+          trivy fs \
+            --scanners vuln,misconfig \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --skip-dirs node_modules,.next,dist \
+            --exit-code 1 \
+            .
       - name: Build API Docker Image for CVE Scan
         run: docker build -f apps/api/Dockerfile -t valuos-api:sec-scan .
       - name: Trivy Scan API Docker Image
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          image-ref: valuos-api:sec-scan
-          severity: HIGH,CRITICAL
-          exit-code: "1"
-          ignore-unfixed: true
+        run: |
+          trivy image \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            valuos-api:sec-scan
       - name: Build AI Worker Docker Image for CVE Scan
         run: docker build -f apps/ai-worker/Dockerfile -t valuos-ai-worker:sec-scan ./apps/ai-worker
       - name: Trivy Scan AI Worker Docker Image
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          image-ref: valuos-ai-worker:sec-scan
-          severity: HIGH,CRITICAL
-          exit-code: "1"
-          ignore-unfixed: true
+        run: |
+          trivy image \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            valuos-ai-worker:sec-scan

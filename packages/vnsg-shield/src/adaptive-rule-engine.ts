@@ -111,6 +111,10 @@ export class AdaptiveRuleEngine {
       const regexes: RegExp[] = [];
       if (def.patternType === 'REGEX' && Array.isArray(def.ruleConfig.patterns)) {
         for (const rawPattern of def.ruleConfig.patterns) {
+          if (rawPattern.length > 256 || /(\+|\*)\s*\)\s*(\+|\*)/.test(rawPattern)) {
+            continue;
+          }
+          // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp
           regexes.push(new RegExp(rawPattern, 'i'));
         }
       }

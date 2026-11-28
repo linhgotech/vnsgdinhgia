@@ -1,0 +1,26 @@
+title = "VALUOS-VN Gitleaks Security Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Cho phep cac khoa mau gia lap/placeholder trong template .env.example, unit test va local dev config"
+paths = [
+  '''^\.env\.example$''',
+  '''^apps/api/test/.*\.spec\.ts$''',
+  '''^apps/api/test/.*\.e2e-spec\.ts$''',
+  '''^apps/ai-worker/tests/.*\.py$''',
+  '''^apps/api/src/config/env\.ts$''',
+  '''^apps/ai-worker/app/config\.py$''',
+  '''^docker-compose\.yml$''',
+  '''^tests/load/k6-valuos-stress\.js$''',
+  '''^docs/.*\.md$''',
+]
+
+regexes = [
+  '''0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef''',
+  '''fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210''',
+  '''a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90''',
+  '''replace_with_[a-zA-Z0-9_]+''',
+  '''local-dev-[a-zA-Z0-9_-]+''',
+]
