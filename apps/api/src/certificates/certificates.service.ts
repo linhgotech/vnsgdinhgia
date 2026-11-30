@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import type { IssueCertificateDto, VnsgUserRole } from '@valuos/shared-types';
 import { VNSG_LEGAL_THRESHOLDS } from '@valuos/valuation-rules';
@@ -8,6 +8,7 @@ import { PrismaService } from '../common/prisma.service';
 import { VnsgDomainException } from '../common/envelope';
 import { AuthService } from '../auth/auth.service';
 import { VnsgShieldService } from '../shield/shield.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export function addCalendarMonths(baseDate: Date, months: number): Date {
   const result = new Date(baseDate.getTime());
@@ -27,6 +28,7 @@ export class CertificatesService {
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
     private readonly shield: VnsgShieldService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   public async listTenantCertificates(tenantId: string) {
@@ -71,6 +73,18 @@ export class CertificatesService {
         revocationReason,
       },
     });
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles: ['CLIENT_BANK', 'DIRECTOR', 'CS_ADMIN', 'ROOT_ADMIN'],
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId: cert.caseId,
+      category: 'CERTIFICATE_REVOKED',
+      severity: 'WARNING',
+      title: `Chứng thư ${cert.certificateNumber} đã bị thu hồi`,
+      message: revocationReason,
+      targetUrl: '/certificates',
+    });
     return updated;
   }
 
@@ -80,7 +94,12 @@ export class CertificatesService {
     actorRole: VnsgUserRole,
     dto: IssueCertificateDto,
   ) {
-    if (actorRole !== 'DIRECTOR' && actorRole !== 'LICENSED_APPRAISER' && actorRole !== 'SUPER_ADMIN') {
+    if (
+      actorRole !== 'DIRECTOR' &&
+      actorRole !== 'LICENSED_APPRAISER' &&
+      actorRole !== 'SUPER_ADMIN' &&
+      actorRole !== 'ROOT_ADMIN'
+    ) {
       throw new VnsgDomainException(
         HttpStatus.FORBIDDEN,
         'SIGNING_ROLE_REQUIRED',
@@ -252,6 +271,19 @@ export class CertificatesService {
         wormRetentionUntil: wormRetentionUntil.toISOString(),
         pdfSha256,
       },
+    });
+
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles: ['CLIENT_BANK', 'DIRECTOR', 'CS_ADMIN', 'APPRAISER_STAFF', 'ROOT_ADMIN'],
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId: valuationCase.id,
+      category: 'CERTIFICATE_ISSUED',
+      severity: 'SUCCESS',
+      title: `Đã phát hành Chứng thư ${certificateNumber}`,
+      message: `Hồ sơ ${valuationCase.caseCode} đã ký số thành công (Mã QR: ${verificationCode}).`,
+      targetUrl: '/certificates',
     });
 
     const env = getVnsgEnv();

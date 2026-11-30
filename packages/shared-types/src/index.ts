@@ -42,6 +42,7 @@ export const VnsgUserRoleEnum = z.enum([
   'LICENSED_APPRAISER',
   'DIRECTOR',
   'SUPER_ADMIN',
+  'ROOT_ADMIN',
 ]);
 export type VnsgUserRole = z.infer<typeof VnsgUserRoleEnum>;
 
@@ -425,6 +426,62 @@ export const RevokeCertificateSchema = z.object({
   revocationReason: z.string().trim().min(15).max(1000),
 });
 export type RevokeCertificateDto = z.infer<typeof RevokeCertificateSchema>;
+
+export const VnsgModuleCategoryEnum = z.enum([
+  'CORE_VALUATION',
+  'GOVERNANCE',
+  'PUBLIC_PORTAL',
+  'SECURITY',
+  'INTEGRATION',
+]);
+export type VnsgModuleCategory = z.infer<typeof VnsgModuleCategoryEnum>;
+
+export const CreateSystemModuleSchema = z.object({
+  moduleCode: z
+    .string()
+    .trim()
+    .min(2)
+    .max(64)
+    .regex(/^[A-Z0-9_-]+$/, 'Mã phân hệ chỉ gồm chữ in hoa, số, gạch dưới hoặc gạch ngang.'),
+  moduleName: z.string().trim().min(2).max(200),
+  category: VnsgModuleCategoryEnum.default('CORE_VALUATION'),
+  routePath: z.string().trim().min(1).max(200),
+  description: z.string().trim().min(5).max(1000),
+  isEnabled: z.boolean().default(true),
+  isCore: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).max(999).default(50),
+});
+export type CreateSystemModuleDto = z.infer<typeof CreateSystemModuleSchema>;
+
+export const UpdateSystemModuleSchema = z
+  .object({
+    moduleName: z.string().trim().min(2).max(200).optional(),
+    category: VnsgModuleCategoryEnum.optional(),
+    routePath: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().min(5).max(1000).optional(),
+    isEnabled: z.boolean().optional(),
+    sortOrder: z.number().int().min(0).max(999).optional(),
+  })
+  .refine(
+    (v) =>
+      v.moduleName !== undefined ||
+      v.category !== undefined ||
+      v.routePath !== undefined ||
+      v.description !== undefined ||
+      v.isEnabled !== undefined ||
+      v.sortOrder !== undefined,
+    'Cần cung cấp ít nhất một thông tin cần cập nhật cho phân hệ.',
+  );
+export type UpdateSystemModuleDto = z.infer<typeof UpdateSystemModuleSchema>;
+
+export const CreateManualAuditLogSchema = z.object({
+  entityType: z.string().trim().min(2).max(64),
+  entityId: z.string().trim().min(1).max(128).default('SYSTEM'),
+  action: z.string().trim().min(2).max(64),
+  summary: z.string().trim().min(5).max(1000),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+export type CreateManualAuditLogDto = z.infer<typeof CreateManualAuditLogSchema>;
 
 // ============================================================================
 // 4. STATE MACHINE HELPER & ALLOWED TRANSITIONS

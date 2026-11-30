@@ -1,10 +1,11 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import type { EvaluateCalculationDto } from '@valuos/shared-types';
 import { VNSG_LEGAL_THRESHOLDS } from '@valuos/valuation-rules';
 import { PrismaService } from '../common/prisma.service';
 import { VnsgDomainException } from '../common/envelope';
 import { VnsgShieldService } from '../shield/shield.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export interface ComplianceAlertItem {
   code: string;
@@ -18,6 +19,7 @@ export class CalculationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly shield: VnsgShieldService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   public async listByCase(tenantId: string, caseId: string) {
@@ -384,6 +386,19 @@ export class CalculationsService {
         versionNo: sheet.versionNo,
         concludedTotalValueVnd: sheet.concludedTotalValueVnd.toString(),
       },
+    });
+
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles: ['QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR', 'ROOT_ADMIN'],
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId: sheet.caseId,
+      category: 'CALCULATION_LOCKED',
+      severity: 'ACTION_REQUIRED',
+      title: `Bảng tính v${sheet.versionNo} đã chốt — Chờ soát xét QA`,
+      message: `Giá trị kết luận ${Number(sheet.concludedTotalValueVnd.toString()).toLocaleString('vi-VN')} VNĐ đã khóa, sẵn sàng chuyển QA 3 tầng.`,
+      targetUrl: `/cases/${sheet.caseId}?tab=qa`,
     });
 
     return locked;

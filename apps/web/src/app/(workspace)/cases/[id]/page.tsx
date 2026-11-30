@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import {
   VNSG_STAGE_ORDER,
   type ValuationMethodCode,
@@ -29,7 +29,13 @@ import {
   Award,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import {
+  DataTablePagination,
+  usePaginatedList,
+} from '@/components/ui/data-table-pagination';
 import { useRbac } from '@/hooks/use-rbac';
+import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import {
   DynamicWatermarkViewer,
   type WatermarkDocumentItem,
@@ -226,9 +232,11 @@ const STAGE_LABELS: Record<VnsgCaseStage, string> = {
   STAGE_7_ARCHIVE_FLYWHEEL: 'S7 WORM 10Y',
 };
 
-export default function FullValuationCaseWorkspacePage() {
+function FullValuationCaseWorkspaceInner() {
   const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
   const caseId = params?.id ?? '';
+  const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
   const {
     user,
     canWaiveChecklist,
@@ -250,6 +258,21 @@ export default function FullValuationCaseWorkspacePage() {
 
   const [activeTab, setActiveTab] = useState<'checklist' | 'survey' | 'gis' | 'calc' | 'qa' | 'worm'>('checklist');
   const [selectedDocId, setSelectedDocId] = useState<string>('');
+  const [checklistSearch, setChecklistSearch] = useState('');
+
+  useEffect(() => {
+    const requestedTab = searchParams?.get('tab');
+    if (
+      requestedTab === 'checklist' ||
+      requestedTab === 'survey' ||
+      requestedTab === 'gis' ||
+      requestedTab === 'calc' ||
+      requestedTab === 'qa' ||
+      requestedTab === 'worm'
+    ) {
+      setActiveTab(requestedTab);
+    }
+  }, [searchParams]);
 
   // Checklist waiver / reject modal inline inputs
   const [waiverReason, setWaiverReason] = useState('');
@@ -366,6 +389,22 @@ export default function FullValuationCaseWorkspacePage() {
     detail && currentStageIndex >= 0 && currentStageIndex < VNSG_STAGE_ORDER.length - 1
       ? VNSG_STAGE_ORDER[currentStageIndex + 1]
       : null;
+
+  const filteredChecklist = useMemo(() => {
+    const q = checklistSearch.trim().toLowerCase();
+    const list = detail?.checklistItems ?? [];
+    if (!q) return list;
+    return list.filter(
+      (i) =>
+        i.itemCode.toLowerCase().includes(q) ||
+        i.itemName.toLowerCase().includes(q) ||
+        i.status.toLowerCase().includes(q),
+    );
+  }, [detail, checklistSearch]);
+
+  const checklistPagination = usePaginatedList(filteredChecklist, 10);
+  const calcPagination = usePaginatedList(detail?.calculationSheets ?? [], 5);
+  const auditPagination = usePaginatedList(auditChain?.records ?? [], 10);
 
   const blockingMandatory = useMemo(
     () =>
@@ -747,7 +786,10 @@ export default function FullValuationCaseWorkspacePage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                    onClick={() => {
+                      pulseStepTransition();
+                      setActiveTab(tab.id as typeof activeTab);
+                    }}
                     className={`rounded-xl px-3 py-2 transition ${
                       activeTab === tab.id
                         ? 'vnsg-cobalt-btn'
@@ -785,7 +827,14 @@ export default function FullValuationCaseWorkspacePage() {
                       </div>
                     )}
 
-                    {detail.checklistItems.map((item) => (
+                    <input
+                      value={checklistSearch}
+                      onChange={(e) => setChecklistSearch(e.target.value)}
+                      placeholder="Lọc nhanh tài liệu checklist theo mã, tên hoặc trạng thái..."
+                      className="vnsg-glass-input w-full rounded-xl px-3.5 py-2 text-xs"
+                    />
+
+                    {checklistPagination.pageItems.map((item) => (
                       <div
                         key={item.id}
                         onClick={() => setSelectedDocId(item.id)}
@@ -864,6 +913,13 @@ export default function FullValuationCaseWorkspacePage() {
                         </div>
                       </div>
                     ))}
+                    <DataTablePagination
+                      totalItems={checklistPagination.totalItems}
+                      page={checklistPagination.page}
+                      pageSize={checklistPagination.pageSize}
+                      onPageChange={checklistPagination.setPage}
+                      onPageSizeChange={checklistPagination.setPageSize}
+                    />
                   </div>
                 )}
 
@@ -980,16 +1036,17 @@ export default function FullValuationCaseWorkspacePage() {
                             placeholder="Kinh độ Longitude (VD: 106.6885)"
                             className="vnsg-glass-input rounded-xl px-3 py-2 font-mono text-xs"
                           />
-                          <select
+                          <SearchableSelect
                             value={compSourceType}
-                            onChange={(e) => setCompSourceType(e.target.value as typeof compSourceType)}
-                            className="vnsg-glass-input rounded-xl px-3 py-2 text-xs font-semibold"
-                          >
-                            <option value="DIRECT_SURVEY">Khảo sát trực tiếp</option>
-                            <option value="LISTING_PORTAL">Tin rao đã kiểm chứng</option>
-                            <option value="NOTARY_RECORD">Hợp đồng công chứng</option>
-                            <option value="AUCTION">Kết quả đấu giá</option>
-                          </select>
+                            onChange={(val) => setCompSourceType(val as typeof compSourceType)}
+                            searchPlaceholder="Tìm nhanh nguồn tin..."
+                            options={[
+                              { value: 'DIRECT_SURVEY', label: 'Khảo sát trực tiếp' },
+                              { value: 'LISTING_PORTAL', label: 'Tin rao đã kiểm chứng' },
+                              { value: 'NOTARY_RECORD', label: 'Hợp đồng công chứng' },
+                              { value: 'AUCTION', label: 'Kết quả đấu giá' },
+                            ]}
+                          />
                           <input
                             required
                             type="url"
@@ -1031,24 +1088,30 @@ export default function FullValuationCaseWorkspacePage() {
                           <label className="mb-1 block text-xs font-bold text-slate-700">
                             Chọn Phương pháp Thẩm định giá Chuẩn Thông tư 2024
                           </label>
-                          <select
+                          <SearchableSelect
                             value={methodCode}
-                            onChange={(e) => setMethodCode(e.target.value as ValuationMethodCode)}
-                            className="vnsg-glass-input w-full rounded-xl px-3 py-2.5 text-xs font-bold"
-                          >
-                            <option value="COMPARISON_RE_TT42">
-                              1. Phương pháp So sánh BĐS (TT 32 &amp; TT 42/2024)
-                            </option>
-                            <option value="COST_REPLACEMENT_TT32">
-                              2. Phương pháp Chi phí thay thế MMTB/PTVT (TT 32/2024)
-                            </option>
-                            <option value="DCF_NAV_ENTERPRISE_TT36">
-                              3. Chiết khấu dòng tiền DCF &amp; Doanh nghiệp (TT 36/2024)
-                            </option>
-                            <option value="ROYALTY_INTANGIBLE_TT37">
-                              4. Tiền bản quyền Relief-from-Royalty Vô hình (TT 37/2024)
-                            </option>
-                          </select>
+                            onChange={(val) => setMethodCode(val as ValuationMethodCode)}
+                            searchPlaceholder="Tìm nhanh phương pháp thẩm định..."
+                            buttonClassName="py-2.5 font-bold"
+                            options={[
+                              {
+                                value: 'COMPARISON_RE_TT42',
+                                label: '1. Phương pháp So sánh BĐS (TT 32 & TT 42/2024)',
+                              },
+                              {
+                                value: 'COST_REPLACEMENT_TT32',
+                                label: '2. Phương pháp Chi phí thay thế MMTB/PTVT (TT 32/2024)',
+                              },
+                              {
+                                value: 'DCF_NAV_ENTERPRISE_TT36',
+                                label: '3. Chiết khấu dòng tiền DCF & Doanh nghiệp (TT 36/2024)',
+                              },
+                              {
+                                value: 'ROYALTY_INTANGIBLE_TT37',
+                                label: '4. Tiền bản quyền Relief-from-Royalty Vô hình (TT 37/2024)',
+                              },
+                            ]}
+                          />
                         </div>
                         <div>
                           <label className="mb-1 block text-xs font-bold text-slate-700">
@@ -1232,7 +1295,7 @@ export default function FullValuationCaseWorkspacePage() {
                         <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
                           Lịch sử Bảng tính đã lưu (Zero-Reentry)
                         </h3>
-                        {detail.calculationSheets.map((sheet) => {
+                        {calcPagination.pageItems.map((sheet) => {
                           const alerts = Array.isArray(sheet.complianceAlertsJson) ? sheet.complianceAlertsJson : [];
                           return (
                             <div
@@ -1278,6 +1341,13 @@ export default function FullValuationCaseWorkspacePage() {
                             </div>
                           );
                         })}
+                        <DataTablePagination
+                          totalItems={calcPagination.totalItems}
+                          page={calcPagination.page}
+                          pageSize={calcPagination.pageSize}
+                          onPageChange={calcPagination.setPage}
+                          onPageSizeChange={calcPagination.setPageSize}
+                        />
                       </div>
                     )}
                   </div>
@@ -1360,16 +1430,19 @@ export default function FullValuationCaseWorkspacePage() {
                         />
                         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <select
-                              value={returnStage}
-                              onChange={(e) => setReturnStage(e.target.value as VnsgCaseStage)}
-                              className="vnsg-glass-input rounded-xl px-2.5 py-1.5 text-xs"
-                            >
-                              <option value="STAGE_2_CHECKLIST_OCR">Trả về S2 Checklist</option>
-                              <option value="STAGE_3_FIELD_SURVEY">Trả về S3 Khảo sát</option>
-                              <option value="STAGE_4_MARKET_COMPDB">Trả về S4 TSSS</option>
-                              <option value="STAGE_5_CALCULATION_AUTODOC">Trả về S5 Tính giá</option>
-                            </select>
+                            <div className="w-48">
+                              <SearchableSelect
+                                value={returnStage}
+                                onChange={(val) => setReturnStage(val as VnsgCaseStage)}
+                                searchPlaceholder="Tìm bước trả về..."
+                                options={[
+                                  { value: 'STAGE_2_CHECKLIST_OCR', label: 'Trả về S2 Checklist' },
+                                  { value: 'STAGE_3_FIELD_SURVEY', label: 'Trả về S3 Khảo sát' },
+                                  { value: 'STAGE_4_MARKET_COMPDB', label: 'Trả về S4 TSSS' },
+                                  { value: 'STAGE_5_CALCULATION_AUTODOC', label: 'Trả về S5 Tính giá' },
+                                ]}
+                              />
+                            </div>
                             <button
                               type="button"
                               disabled={busyAction === 'qa-tier2'}
@@ -1413,19 +1486,19 @@ export default function FullValuationCaseWorkspacePage() {
                         ) : (
                           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                             <div>
-                              <label className="text-[11px] font-bold text-slate-700">Thẻ TĐV ký (NĐ 78) *</label>
-                              <select
-                                required
+                              <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                                Thẻ TĐV ký (NĐ 78) *
+                              </label>
+                              <SearchableSelect
                                 value={selectedLicenseId}
-                                onChange={(e) => setSelectedLicenseId(e.target.value)}
-                                className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs font-semibold"
-                              >
-                                {licenses.map((lic) => (
-                                  <option key={lic.id} value={lic.id}>
-                                    {lic.licenseNumber} ({lic.status})
-                                  </option>
-                                ))}
-                              </select>
+                                onChange={setSelectedLicenseId}
+                                searchPlaceholder="Tìm nhanh số thẻ TĐV..."
+                                options={licenses.map((lic) => ({
+                                  value: lic.id,
+                                  label: `${lic.licenseNumber} (${lic.status})`,
+                                  description: lic.user?.fullName,
+                                }))}
+                              />
                             </div>
                             <div>
                               <label className="text-[11px] font-bold text-slate-700">Hiệu lực đến (≤ 6 tháng) *</label>
@@ -1575,7 +1648,7 @@ export default function FullValuationCaseWorkspacePage() {
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        {auditChain.records.map((rec) => (
+                        {auditPagination.pageItems.map((rec) => (
                           <div
                             key={rec.recordHash}
                             className="rounded-2xl border border-white/90 bg-white/85 p-3.5 font-mono text-[11px]"
@@ -1597,6 +1670,13 @@ export default function FullValuationCaseWorkspacePage() {
                             </p>
                           </div>
                         ))}
+                        <DataTablePagination
+                          totalItems={auditPagination.totalItems}
+                          page={auditPagination.page}
+                          pageSize={auditPagination.pageSize}
+                          onPageChange={auditPagination.setPage}
+                          onPageSizeChange={auditPagination.setPageSize}
+                        />
                       </div>
                     )}
                   </div>
@@ -1607,5 +1687,19 @@ export default function FullValuationCaseWorkspacePage() {
         </div>
       )}
     </AppShell>
+  );
+}
+
+export default function FullValuationCaseWorkspacePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-xs font-semibold text-slate-500">
+          Đang tải hồ sơ thẩm định giá...
+        </div>
+      }
+    >
+      <FullValuationCaseWorkspaceInner />
+    </Suspense>
   );
 }

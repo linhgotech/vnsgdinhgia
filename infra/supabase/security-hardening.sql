@@ -64,7 +64,9 @@ DECLARE
     'vnsg_leads',
     'vnsg_knowledge_chunks',
     'vnsg_seo_pages',
-    'vnsg_auth_otps'
+    'vnsg_auth_otps',
+    'vnsg_system_modules',
+    'vnsg_notifications'
   ];
 BEGIN
   FOREACH v_tbl IN ARRAY v_all_vnsg_tables LOOP
@@ -192,6 +194,12 @@ ALTER TABLE public.vnsg_seo_pages FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.vnsg_auth_otps ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vnsg_auth_otps FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE public.vnsg_system_modules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_system_modules FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE public.vnsg_notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_notifications FORCE ROW LEVEL SECURITY;
+
 -- Policy cô lập tuyệt đối theo tenant_id cho 14 bảng nghiệp vụ lõi
 -- Lưu ý: anon bị chặn 100%; authenticated bắt buộc khớp JWT tenant_id; vnsg_app_role (Render API) bắt buộc khớp app.current_tenant_id khi được đặt
 DO $$
@@ -211,7 +219,8 @@ DECLARE
     'vnsg_approval_logs',
     'vnsg_certificates',
     'vnsg_audit_hash_chain',
-    'vnsg_key_versions'
+    'vnsg_key_versions',
+    'vnsg_notifications'
   ];
 BEGIN
   FOREACH v_t IN ARRAY v_strict_tenant_tables LOOP
@@ -301,6 +310,28 @@ CREATE POLICY vnsg_rls_auth_otps_backend_only ON public.vnsg_auth_otps
   FOR ALL TO vnsg_app_role
   USING (true)
   WITH CHECK (true);
+
+-- Policy cho vnsg_system_modules (đọc cấu hình phân hệ từ runtime; chỉ ROOT_ADMIN hoặc backend app role cập nhật)
+DROP POLICY IF EXISTS vnsg_rls_system_modules_read ON public.vnsg_system_modules;
+CREATE POLICY vnsg_rls_system_modules_read ON public.vnsg_system_modules
+  FOR SELECT
+  USING (
+    is_enabled = true
+    OR current_user = 'vnsg_app_role'
+    OR public.vnsg_current_actor_role() = 'ROOT_ADMIN'
+  );
+
+DROP POLICY IF EXISTS vnsg_rls_system_modules_root_write ON public.vnsg_system_modules;
+CREATE POLICY vnsg_rls_system_modules_root_write ON public.vnsg_system_modules
+  FOR ALL
+  USING (
+    current_user = 'vnsg_app_role'
+    OR public.vnsg_current_actor_role() = 'ROOT_ADMIN'
+  )
+  WITH CHECK (
+    current_user = 'vnsg_app_role'
+    OR public.vnsg_current_actor_role() = 'ROOT_ADMIN'
+  );
 
 -- ============================================================================
 -- 4. CỔNG TRA CỨU QR CÔNG KHAI TỐI THIỂU (PUBLIC QR LEAST-DATA VIEW)

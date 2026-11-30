@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import type { VnsgUserRole } from '@valuos/shared-types';
 import {
@@ -15,9 +15,20 @@ import {
   UserPlus,
   Lock,
   Unlock,
+  Trash2,
+  Eye,
+  EyeOff,
+  Search,
+  Crown,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import {
+  DataTablePagination,
+  usePaginatedList,
+} from '@/components/ui/data-table-pagination';
 import { useRbac } from '@/hooks/use-rbac';
+import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import { VnsgApiError, vnsgApiRequest } from '@/lib/api-client';
 
 interface CertListItem {
@@ -70,6 +81,7 @@ interface ManagedUserItem {
 }
 
 const ALL_RBAC_ROLES: Array<{ value: VnsgUserRole; label: string; badge: string }> = [
+  { value: 'ROOT_ADMIN', label: 'Quản trị Tối cao (ROOT_ADMIN)', badge: 'bg-gradient-to-r from-[#7a5010] to-[#c58e24] text-white' },
   { value: 'SUPER_ADMIN', label: 'Quản trị Hệ thống (SUPER_ADMIN)', badge: 'bg-slate-900 text-amber-300' },
   { value: 'DIRECTOR', label: 'Giám đốc Doanh nghiệp TĐG (DIRECTOR)', badge: 'bg-amber-100 text-amber-900' },
   { value: 'LICENSED_APPRAISER', label: 'Thẩm định viên Thẻ BTC (LICENSED_APPRAISER)', badge: 'bg-blue-100 text-blue-800' },
@@ -80,7 +92,17 @@ const ALL_RBAC_ROLES: Array<{ value: VnsgUserRole; label: string; badge: string 
 ];
 
 export default function CertificatesAndGovernancePage() {
-  const { user, canManageGovernance, canManageUsers, hasRole } = useRbac();
+  const {
+    user,
+    isRootAdmin,
+    canManageGovernance,
+    canManageUsers,
+    canFullCrudUsers,
+    canDisableUsersOnly,
+    hasRole,
+  } = useRbac();
+  const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
+
   const [tab, setTab] = useState<'certs' | 'licenses' | 'conflicts' | 'users' | 'mfa'>('certs');
   const [certs, setCerts] = useState<CertListItem[]>([]);
   const [licenses, setLicenses] = useState<LicenseItem[]>([]);
@@ -88,11 +110,21 @@ export default function CertificatesAndGovernancePage() {
   const [managedUsers, setManagedUsers] = useState<ManagedUserItem[]>([]);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // New User RBAC form
+  // Filters per tab
+  const [certSearch, setCertSearch] = useState('');
+  const [certStatusFilter, setCertStatusFilter] = useState('ALL');
+  const [licSearch, setLicSearch] = useState('');
+  const [confSearch, setConfSearch] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('ALL');
+  const [userStatusFilter, setUserStatusFilter] = useState('ALL');
+
+  // New User RBAC form (ROOT_ADMIN ONLY)
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserRole, setNewUserRole] = useState<VnsgUserRole>('APPRAISER_STAFF');
   const [newUserPassword, setNewUserPassword] = useState('');
+  const [showNewUserPw, setShowNewUserPw] = useState(false);
   const [userBusyId, setUserBusyId] = useState<string | null>(null);
 
   // New MOF License form
@@ -133,6 +165,56 @@ export default function CertificatesAndGovernancePage() {
     void loadAll();
   }, [user, loadAll]);
 
+  const filteredCerts = useMemo(() => {
+    const q = certSearch.trim().toLowerCase();
+    return certs.filter((c) => {
+      if (certStatusFilter !== 'ALL' && c.status !== certStatusFilter) return false;
+      if (
+        q &&
+        !`${c.certificateNumber} ${c.verificationCode} ${c.valuationCase?.assetName ?? ''} ${c.valuationCase?.clientName ?? ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [certs, certSearch, certStatusFilter]);
+
+  const filteredLicenses = useMemo(() => {
+    const q = licSearch.trim().toLowerCase();
+    if (!q) return licenses;
+    return licenses.filter((l) =>
+      `${l.licenseNumber} ${l.user?.fullName ?? ''} ${l.status}`.toLowerCase().includes(q),
+    );
+  }, [licenses, licSearch]);
+
+  const filteredConflicts = useMemo(() => {
+    const q = confSearch.trim().toLowerCase();
+    if (!q) return conflicts;
+    return conflicts.filter((cf) =>
+      `${cf.entityName} ${cf.conflictCategory} ${cf.legalReason}`.toLowerCase().includes(q),
+    );
+  }, [conflicts, confSearch]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return managedUsers.filter((u) => {
+      if (userRoleFilter !== 'ALL' && u.role !== userRoleFilter) return false;
+      if (userStatusFilter === 'ACTIVE' && !u.isActive) return false;
+      if (userStatusFilter === 'DISABLED' && u.isActive) return false;
+      if (q && !`${u.fullName} ${u.email} ${u.role}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [managedUsers, userSearch, userRoleFilter, userStatusFilter]);
+
+  const certPagination = usePaginatedList(filteredCerts, 10);
+  const licPagination = usePaginatedList(filteredLicenses, 10);
+  const confPagination = usePaginatedList(filteredConflicts, 10);
+  const userPagination = usePaginatedList(filteredUsers, 10);
+
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
@@ -152,7 +234,7 @@ export default function CertificatesAndGovernancePage() {
       setNewUserPassword('');
       setBanner({
         type: 'success',
-        text: 'Đã cấp tài khoản phân quyền RBAC mới thành công và ghi nhận chuỗi kiểm toán SHA-256!',
+        text: 'Root Admin đã cấp tài khoản phân quyền mới thành công và ghi nhận chuỗi kiểm toán SHA-256!',
       });
       await loadAll();
     } catch (err) {
@@ -178,13 +260,41 @@ export default function CertificatesAndGovernancePage() {
       });
       setBanner({
         type: 'success',
-        text: 'Đã cập nhật phân quyền / trạng thái tài khoản và thu hồi phiên cũ thành công.',
+        text:
+          payload.isActive === false
+            ? 'Đã vô hiệu hóa tài khoản và thu hồi ngay các phiên đăng nhập cũ.'
+            : 'Đã cập nhật phân quyền / trạng thái tài khoản thành công.',
       });
       await loadAll();
     } catch (err) {
       setBanner({
         type: 'error',
         text: err instanceof VnsgApiError ? err.message : 'Không thể cập nhật tài khoản.',
+      });
+    } finally {
+      setUserBusyId(null);
+    }
+  }
+
+  async function handleDeleteUser(u: ManagedUserItem) {
+    setBanner(null);
+    setUserBusyId(u.id);
+    try {
+      const res = await vnsgApiRequest<{ deleted: boolean; deactivated: boolean }>(
+        `/governance/users/${u.id}`,
+        { method: 'DELETE' },
+      );
+      setBanner({
+        type: 'success',
+        text: res.deleted
+          ? `Root Admin đã xóa tài khoản ${u.email} khỏi hệ thống.`
+          : `Tài khoản ${u.email} có hồ sơ lưu trữ 10 năm nên đã được vô hiệu hóa vĩnh viễn an toàn.`,
+      });
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof VnsgApiError ? err.message : 'Không thể xóa tài khoản.',
       });
     } finally {
       setUserBusyId(null);
@@ -274,8 +384,8 @@ export default function CertificatesAndGovernancePage() {
   return (
     <AppShell
       requireAuth
-      title="Chứng thư WORM 10 Năm, Pháp chế NĐ 78 & Bảo mật Tài khoản"
-      subtitle="Quản trị Chứng thư QR Ed25519 • Thẻ Thẩm định viên Bộ Tài chính • Danh sách Xung đột lợi ích • MFA TOTP"
+      title="Chứng thư WORM 10 Năm, Pháp chế NĐ 78 & Quản lý Tài khoản"
+      subtitle="Quản trị Chứng thư QR Ed25519 • Thẻ Thẩm định viên Bộ Tài chính • Danh sách Xung đột lợi ích • Quản trị User & MFA"
     >
       <div className="space-y-5">
         <div className="vnsg-glass-card flex flex-wrap gap-2 rounded-2xl p-2">
@@ -284,16 +394,19 @@ export default function CertificatesAndGovernancePage() {
             { id: 'licenses', label: `Thẻ TĐV NĐ 78 (${licenses.length})`, icon: ShieldCheck },
             { id: 'conflicts', label: `Xung đột Lợi ích (${conflicts.length})`, icon: ShieldAlert },
             ...(canManageUsers
-              ? [{ id: 'users', label: `Quản lý User & RBAC (${managedUsers.length})`, icon: Users }]
+              ? [{ id: 'users', label: `Quản lý User (${managedUsers.length})`, icon: Users }]
               : []),
-            { id: 'mfa', label: 'MFA TOTP & Quyền RBAC', icon: KeyRound },
+            { id: 'mfa', label: 'MFA TOTP & Quyền', icon: KeyRound },
           ].map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id as typeof tab)}
+                onClick={() => {
+                  pulseStepTransition();
+                  setTab(item.id as typeof tab);
+                }}
                 className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
                   tab === item.id ? 'vnsg-cobalt-btn' : 'text-slate-600 hover:bg-white/80'
                 }`}
@@ -320,13 +433,38 @@ export default function CertificatesAndGovernancePage() {
         {/* TAB 1: CERTIFICATES */}
         {tab === 'certs' && (
           <div className="vnsg-glass-card space-y-3 rounded-[24px] p-5">
-            {certs.length === 0 ? (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={certSearch}
+                  onChange={(e) => setCertSearch(e.target.value)}
+                  placeholder="Tìm số chứng thư, mã QR, tên tài sản..."
+                  className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
+                />
+              </div>
+              <div className="w-44">
+                <SearchableSelect
+                  value={certStatusFilter}
+                  onChange={setCertStatusFilter}
+                  searchPlaceholder="Trạng thái..."
+                  options={[
+                    { value: 'ALL', label: 'Mọi trạng thái' },
+                    { value: 'ISSUED', label: 'Đã phát hành (ISSUED)' },
+                    { value: 'EXPIRED', label: 'Hết hiệu lực' },
+                    { value: 'REVOKED', label: 'Đã thu hồi' },
+                  ]}
+                />
+              </div>
+            </div>
+
+            {certPagination.pageItems.length === 0 ? (
               <p className="py-8 text-center text-xs text-slate-500">
-                Chưa có Chứng thư nào được phát hành. Vào từng Hồ sơ ➔ Tab QA 3 Tầng &amp; Ký số để
+                Chưa có Chứng thư nào phù hợp bộ lọc. Vào từng Hồ sơ ➔ Tab QA 3 Tầng &amp; Ký số để
                 phát hành Chứng thư.
               </p>
             ) : (
-              certs.map((c) => (
+              certPagination.pageItems.map((c) => (
                 <div
                   key={c.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/90 bg-white/80 p-4 text-xs"
@@ -354,6 +492,14 @@ export default function CertificatesAndGovernancePage() {
                 </div>
               ))
             )}
+
+            <DataTablePagination
+              totalItems={certPagination.totalItems}
+              page={certPagination.page}
+              pageSize={certPagination.pageSize}
+              onPageChange={certPagination.setPage}
+              onPageSizeChange={certPagination.setPageSize}
+            />
           </div>
         )}
 
@@ -397,12 +543,20 @@ export default function CertificatesAndGovernancePage() {
               </form>
             )}
 
-            <div className="vnsg-glass-card space-y-2.5 rounded-[24px] p-5 lg:col-span-7">
-              <h2 className="text-sm font-extrabold text-slate-900">Danh sách Thẻ TĐV của Doanh nghiệp</h2>
-              {licenses.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">Chưa có thẻ TĐV nào được đăng ký.</p>
+            <div className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-extrabold text-slate-900">Danh sách Thẻ TĐV của Doanh nghiệp</h2>
+                <input
+                  value={licSearch}
+                  onChange={(e) => setLicSearch(e.target.value)}
+                  placeholder="Tìm số thẻ, tên TĐV..."
+                  className="vnsg-glass-input w-56 rounded-xl px-3 py-1.5 text-xs"
+                />
+              </div>
+              {licPagination.pageItems.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">Chưa có thẻ TĐV nào phù hợp.</p>
               ) : (
-                licenses.map((l) => (
+                licPagination.pageItems.map((l) => (
                   <div key={l.id} className="flex items-center justify-between rounded-2xl bg-white/80 p-3.5 text-xs">
                     <div>
                       <p className="font-mono font-extrabold text-[#2f6fed]">{l.licenseNumber}</p>
@@ -417,6 +571,13 @@ export default function CertificatesAndGovernancePage() {
                   </div>
                 ))
               )}
+              <DataTablePagination
+                totalItems={licPagination.totalItems}
+                page={licPagination.page}
+                pageSize={licPagination.pageSize}
+                onPageChange={licPagination.setPage}
+                onPageSizeChange={licPagination.setPageSize}
+              />
             </div>
           </div>
         )}
@@ -434,11 +595,16 @@ export default function CertificatesAndGovernancePage() {
                 </h2>
                 <input required value={confName} onChange={(e) => setConfName(e.target.value)} placeholder="Tên cá nhân / tổ chức liên quan *" className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs" />
                 <div className="grid grid-cols-3 gap-2">
-                  <select value={confIdType} onChange={(e) => setConfIdType(e.target.value as typeof confIdType)} className="vnsg-glass-input rounded-xl px-2 py-2 text-xs">
-                    <option value="MST">MST</option>
-                    <option value="CCCD">CCCD</option>
-                    <option value="PASSPORT">Hộ chiếu</option>
-                  </select>
+                  <SearchableSelect
+                    value={confIdType}
+                    onChange={(val) => setConfIdType(val as typeof confIdType)}
+                    searchPlaceholder="Loại..."
+                    options={[
+                      { value: 'MST', label: 'MST' },
+                      { value: 'CCCD', label: 'CCCD' },
+                      { value: 'PASSPORT', label: 'Hộ chiếu' },
+                    ]}
+                  />
                   <input required minLength={6} value={confIdValue} onChange={(e) => setConfIdValue(e.target.value)} placeholder="Số MST / CCCD *" className="vnsg-glass-input col-span-2 rounded-xl px-3 py-2 font-mono text-xs" />
                 </div>
                 <input required value={confCategory} onChange={(e) => setConfCategory(e.target.value)} placeholder="Nhóm quan hệ (VD: SHAREHOLDER_RELATED)" className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs" />
@@ -449,14 +615,22 @@ export default function CertificatesAndGovernancePage() {
               </form>
             )}
 
-            <div className="vnsg-glass-card space-y-2.5 rounded-[24px] p-5 lg:col-span-7">
-              <h2 className="text-sm font-extrabold text-slate-900">
-                Danh sách Đang khóa Xung đột Lợi ích (Băm SHA-256)
-              </h2>
-              {conflicts.length === 0 ? (
+            <div className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Danh sách Đang khóa Xung đột Lợi ích (Băm SHA-256)
+                </h2>
+                <input
+                  value={confSearch}
+                  onChange={(e) => setConfSearch(e.target.value)}
+                  placeholder="Tìm tên đối tượng, nhóm quan hệ..."
+                  className="vnsg-glass-input w-56 rounded-xl px-3 py-1.5 text-xs"
+                />
+              </div>
+              {confPagination.pageItems.length === 0 ? (
                 <p className="py-6 text-center text-xs text-slate-500">Chưa có đối tượng nào trong danh sách chặn.</p>
               ) : (
-                conflicts.map((cf) => (
+                confPagination.pageItems.map((cf) => (
                   <div key={cf.id} className="rounded-2xl bg-white/80 p-3.5 text-xs">
                     <div className="flex items-center justify-between">
                       <p className="font-bold text-slate-900">{cf.entityName}</p>
@@ -468,108 +642,163 @@ export default function CertificatesAndGovernancePage() {
                   </div>
                 ))
               )}
+              <DataTablePagination
+                totalItems={confPagination.totalItems}
+                page={confPagination.page}
+                pageSize={confPagination.pageSize}
+                onPageChange={confPagination.setPage}
+                onPageSizeChange={confPagination.setPageSize}
+              />
             </div>
           </div>
         )}
 
-        {/* TAB 4: RBAC USER MANAGEMENT (DIRECTOR & SUPER_ADMIN) */}
+        {/* TAB 4: USER MANAGEMENT (ROOT_ADMIN = FULL CRUD; OTHER ADMINS = DISABLE ONLY) */}
         {tab === 'users' && canManageUsers && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <form
-              onSubmit={(e) => void handleCreateUser(e)}
-              className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-5"
-            >
-              <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                <UserPlus className="h-4 w-4 text-[#2f6fed]" />
-                Cấp Tài khoản Nhân sự / Đối tác theo Phân quyền
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                Mọi thao tác tạo mới, nâng/hạ quyền hoặc khóa tài khoản đều tự động thu hồi phiên cũ
-                và ghi nhận bất biến vào chuỗi SHA-256 Audit Chain.
-              </p>
-              <div>
-                <label className="text-xs font-bold text-slate-700">Họ và tên *</label>
-                <input
-                  required
-                  minLength={2}
-                  value={newUserName}
-                  onChange={(e) => setNewUserName(e.target.value)}
-                  placeholder="Nguyễn Minh Khôi"
-                  className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-700">Địa chỉ Gmail (@gmail.com) *</label>
-                <input
-                  type="email"
-                  required
-                  value={newUserEmail}
-                  onChange={(e) => setNewUserEmail(e.target.value)}
-                  placeholder="nhansu.dinhgia@gmail.com"
-                  className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-700">Cấp vai trò phân quyền (RBAC) *</label>
-                <select
-                  value={newUserRole}
-                  onChange={(e) => setNewUserRole(e.target.value as VnsgUserRole)}
-                  className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs font-semibold"
-                >
-                  {ALL_RBAC_ROLES.filter(
-                    (r) => r.value !== 'SUPER_ADMIN' || user?.role === 'SUPER_ADMIN',
-                  ).map((r) => (
-                    <option key={r.value} value={r.value}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-700">
-                  Mật khẩu khởi tạo (≥ 8 ký tự, Hoa/Thường/Số) *
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newUserPassword}
-                  onChange={(e) => setNewUserPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu mạnh..."
-                  className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={userBusyId === 'CREATE'}
-                className="vnsg-cobalt-btn w-full rounded-full py-2.5 text-xs font-bold disabled:opacity-60"
+            {canFullCrudUsers ? (
+              <form
+                onSubmit={(e) => void handleCreateUser(e)}
+                className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-5"
               >
-                {userBusyId === 'CREATE' ? 'Đang khởi tạo...' : 'Tạo tài khoản & Cấp quyền ngay'}
-              </button>
-            </form>
-
-            <div className="vnsg-glass-card space-y-2.5 rounded-[24px] p-5 lg:col-span-7">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-extrabold text-slate-900">
-                  Danh sách Nhân sự &amp; Tài khoản Phân quyền ({managedUsers.length})
+                <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                  <Crown className="h-4 w-4 text-[#c58e24]" />
+                  Cấp Tài khoản Mới (Đặc quyền Root Admin)
                 </h2>
-                <span className="rounded-full bg-blue-50 px-2.5 py-1 font-mono text-[10px] font-bold text-[#2f6fed]">
-                  {user?.tenantCode}
-                </span>
+                <p className="text-[11px] text-slate-500">
+                  Chỉ Root Admin có toàn quyền thêm, sửa, kích hoạt lại hoặc xóa tài khoản. Các quản
+                  trị viên khác chỉ có quyền vô hiệu hóa.
+                </p>
+                <div>
+                  <label className="text-xs font-bold text-slate-700">Họ và tên *</label>
+                  <input
+                    required
+                    minLength={2}
+                    value={newUserName}
+                    onChange={(e) => setNewUserName(e.target.value)}
+                    placeholder="Nguyễn Minh Khôi"
+                    className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-700">Địa chỉ Gmail (@gmail.com) *</label>
+                  <input
+                    type="email"
+                    required
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                    placeholder="nhansu.dinhgia@gmail.com"
+                    className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Vai trò phân quyền *</label>
+                  <SearchableSelect
+                    value={newUserRole}
+                    onChange={(val) => setNewUserRole(val as VnsgUserRole)}
+                    searchPlaceholder="Tìm nhanh vai trò..."
+                    options={ALL_RBAC_ROLES.map((r) => ({ value: r.value, label: r.label }))}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-700">
+                    Mật khẩu khởi tạo (≥ 8 ký tự, Hoa/Thường/Số) *
+                  </label>
+                  <div className="relative mt-1">
+                    <input
+                      type={showNewUserPw ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={newUserPassword}
+                      onChange={(e) => setNewUserPassword(e.target.value)}
+                      placeholder="Nhập mật khẩu mạnh..."
+                      className="vnsg-glass-input w-full rounded-xl py-2 pl-3 pr-9 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewUserPw((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      aria-label="Hiện hoặc ẩn mật khẩu khởi tạo"
+                    >
+                      {showNewUserPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={userBusyId === 'CREATE'}
+                  className="vnsg-cobalt-btn flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-bold disabled:opacity-60"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  {userBusyId === 'CREATE' ? 'Đang khởi tạo...' : 'Tạo tài khoản & Cấp quyền ngay'}
+                </button>
+              </form>
+            ) : (
+              <div className="vnsg-glass-card flex flex-col justify-center rounded-[24px] border border-amber-200 bg-amber-50/70 p-6 text-xs lg:col-span-4">
+                <ShieldAlert className="mb-2 h-6 w-6 text-amber-700" />
+                <h2 className="text-sm font-extrabold text-amber-950">
+                  Phạm vi Quyền Quản trị viên ({user?.role})
+                </h2>
+                <p className="mt-1.5 leading-relaxed text-amber-900">
+                  Theo chính sách bảo mật hệ thống, chỉ <strong>Root Admin</strong> mới có quyền
+                  thêm mới, đổi vai trò, kích hoạt lại hoặc xóa tài khoản. Quản trị viên hiện tại{' '}
+                  <strong>chỉ có quyền vô hiệu hóa</strong> các tài khoản nhân sự khi cần thu hồi
+                  quyền truy cập khẩn cấp.
+                </p>
+              </div>
+            )}
+
+            <div
+              className={`vnsg-glass-card space-y-3 rounded-[24px] p-5 ${
+                canFullCrudUsers ? 'lg:col-span-7' : 'lg:col-span-8'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[180px] flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Tìm họ tên, Gmail, vai trò..."
+                    className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
+                  />
+                </div>
+                <div className="w-44">
+                  <SearchableSelect
+                    value={userRoleFilter}
+                    onChange={setUserRoleFilter}
+                    searchPlaceholder="Tìm nhanh vai trò..."
+                    options={[
+                      { value: 'ALL', label: 'Tất cả vai trò' },
+                      ...ALL_RBAC_ROLES.map((r) => ({ value: r.value, label: r.value })),
+                    ]}
+                  />
+                </div>
+                <div className="w-36">
+                  <SearchableSelect
+                    value={userStatusFilter}
+                    onChange={setUserStatusFilter}
+                    searchPlaceholder="Trạng thái..."
+                    options={[
+                      { value: 'ALL', label: 'Mọi trạng thái' },
+                      { value: 'ACTIVE', label: 'Hoạt động' },
+                      { value: 'DISABLED', label: 'Vô hiệu hóa' },
+                    ]}
+                  />
+                </div>
               </div>
 
-              {managedUsers.length === 0 ? (
+              {userPagination.pageItems.length === 0 ? (
                 <p className="py-6 text-center text-xs text-slate-500">
-                  Chưa tải được danh sách người dùng trong tổ chức.
+                  Không tìm thấy tài khoản nào phù hợp bộ lọc.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {managedUsers.map((u) => {
+                  {userPagination.pageItems.map((u) => {
                     const roleMeta =
-                      ALL_RBAC_ROLES.find((r) => r.value === u.role) ?? ALL_RBAC_ROLES[4];
+                      ALL_RBAC_ROLES.find((r) => r.value === u.role) ?? ALL_RBAC_ROLES[5];
                     const isSelf = u.id === user?.id;
-                    const lockedByTier =
-                      u.role === 'SUPER_ADMIN' && user?.role !== 'SUPER_ADMIN';
+                    const isTargetRoot = u.role === 'ROOT_ADMIN';
                     const isBusy = userBusyId === u.id;
                     return (
                       <div
@@ -595,7 +824,7 @@ export default function CertificatesAndGovernancePage() {
                                   : 'bg-rose-100 text-rose-700'
                               }`}
                             >
-                              {u.isActive ? 'Hoạt động' : 'Đã khóa'}
+                              {u.isActive ? 'Hoạt động' : 'Vô hiệu hóa'}
                             </span>
                             {u.mfaEnabled && (
                               <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
@@ -613,58 +842,88 @@ export default function CertificatesAndGovernancePage() {
                                 Thẻ BTC: {u.appraiserLicenses[0].licenseNumber}
                               </span>
                             )}
-                            {u.lastLoginAt && (
-                              <span>Đăng nhập cuối: {u.lastLoginAt.slice(0, 16).replace('T', ' ')}</span>
-                            )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <select
-                            aria-label={`Vai trò của ${u.fullName}`}
-                            disabled={isSelf || lockedByTier || isBusy}
-                            value={u.role}
-                            onChange={(e) =>
-                              void handleUpdateUser(u.id, { role: e.target.value as VnsgUserRole })
-                            }
-                            className="vnsg-glass-input rounded-xl px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-50"
-                          >
-                            {ALL_RBAC_ROLES.filter(
-                              (r) =>
-                                r.value !== 'SUPER_ADMIN' ||
-                                user?.role === 'SUPER_ADMIN' ||
-                                u.role === 'SUPER_ADMIN',
-                            ).map((r) => (
-                              <option key={r.value} value={r.value}>
-                                {r.value}
-                              </option>
-                            ))}
-                          </select>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {isRootAdmin && (
+                            <div className="w-40">
+                              <SearchableSelect
+                                ariaLabel={`Vai trò của ${u.fullName}`}
+                                disabled={isSelf || isBusy}
+                                value={u.role}
+                                onChange={(val) =>
+                                  void handleUpdateUser(u.id, { role: val as VnsgUserRole })
+                                }
+                                searchPlaceholder="Đổi vai trò..."
+                                options={ALL_RBAC_ROLES.map((r) => ({
+                                  value: r.value,
+                                  label: r.value,
+                                }))}
+                              />
+                            </div>
+                          )}
 
-                          <button
-                            type="button"
-                            disabled={isSelf || lockedByTier || isBusy}
-                            onClick={() => void handleUpdateUser(u.id, { isActive: !u.isActive })}
-                            className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-bold transition disabled:opacity-40 ${
-                              u.isActive
-                                ? 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
-                                : 'border border-emerald-200 bg-emerald-600 text-white hover:bg-emerald-700'
-                            }`}
-                          >
-                            {u.isActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                            {u.isActive ? 'Khóa' : 'Mở'}
-                          </button>
+                          {/* Root Admin: Vô hiệu hóa / Mở lại; Quản trị viên khác: CHỈ Vô hiệu hóa */}
+                          {isRootAdmin ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isSelf || isBusy}
+                                onClick={() =>
+                                  void handleUpdateUser(u.id, { isActive: !u.isActive })
+                                }
+                                className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-bold transition disabled:opacity-40 ${
+                                  u.isActive
+                                    ? 'border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                }`}
+                              >
+                                {u.isActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                                {u.isActive ? 'Vô hiệu hóa' : 'Kích hoạt'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSelf || isBusy}
+                                onClick={() => void handleDeleteUser(u)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Xóa
+                              </button>
+                            </>
+                          ) : (
+                            canDisableUsersOnly && (
+                              <button
+                                type="button"
+                                disabled={isSelf || isTargetRoot || !u.isActive || isBusy}
+                                onClick={() => void handleUpdateUser(u.id, { isActive: false })}
+                                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                                {u.isActive ? 'Vô hiệu hóa' : 'Đã vô hiệu hóa'}
+                              </button>
+                            )
+                          )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
               )}
+
+              <DataTablePagination
+                totalItems={userPagination.totalItems}
+                page={userPagination.page}
+                pageSize={userPagination.pageSize}
+                onPageChange={userPagination.setPage}
+                onPageSizeChange={userPagination.setPageSize}
+              />
             </div>
           </div>
         )}
 
-        {/* TAB 5: MFA TOTP & RBAC PERMISSIONS */}
+        {/* TAB 5: MFA TOTP & PERMISSIONS */}
         {tab === 'mfa' && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <div className="vnsg-glass-card space-y-4 rounded-[24px] p-6">
@@ -709,13 +968,14 @@ export default function CertificatesAndGovernancePage() {
 
             <div className="vnsg-glass-card rounded-[24px] p-6">
               <h2 className="text-sm font-extrabold text-slate-900">
-                Ma trận Phân quyền RBAC của tài khoản hiện tại
+                Ma trận Phân quyền của tài khoản hiện tại
               </h2>
               <p className="mt-1 text-xs font-bold text-[#8c672b]">
                 {user?.permissions?.roleLabelVi} ({user?.role})
               </p>
               <ul className="mt-4 space-y-2 text-xs">
                 {[
+                  { label: 'Quản trị Root (Thêm/Sửa/Xóa Phân hệ & Audit Log)', ok: isRootAdmin },
                   { label: 'Khởi tạo Hồ sơ & Quét XĐLI Stage 1', ok: user?.permissions?.canCreateCase },
                   { label: 'Duyệt / Từ chối Checklist Stage 2', ok: user?.permissions?.canVerifyChecklist },
                   { label: 'Miễn trừ tài liệu có điều kiện (Giám đốc)', ok: user?.permissions?.canWaiveChecklist },

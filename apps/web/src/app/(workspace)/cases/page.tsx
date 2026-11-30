@@ -20,7 +20,13 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import {
+  DataTablePagination,
+  usePaginatedList,
+} from '@/components/ui/data-table-pagination';
 import { useRbac } from '@/hooks/use-rbac';
+import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import { VnsgApiError, vnsgApiRequest } from '@/lib/api-client';
 
 interface KanbanCaseRow {
@@ -52,11 +58,14 @@ function KanbanCasesInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, canCreateCase } = useRbac();
+  const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
 
   const [cases, setCases] = useState<KanbanCaseRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [assetFilter, setAssetFilter] = useState('ALL');
   const [slaFilter, setSlaFilter] = useState('ALL');
+  const [stageFilter, setStageFilter] = useState('ALL');
+  const [viewMode, setViewMode] = useState<'KANBAN' | 'TABLE'>('KANBAN');
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
 
@@ -102,12 +111,15 @@ function KanbanCasesInner() {
     return cases.filter((c) => {
       if (assetFilter !== 'ALL' && c.assetClass !== assetFilter) return false;
       if (slaFilter !== 'ALL' && c.slaState !== slaFilter) return false;
+      if (stageFilter !== 'ALL' && c.currentStage !== stageFilter) return false;
       if (q && !`${c.caseCode} ${c.assetName} ${c.clientName}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [cases, assetFilter, slaFilter, searchQuery]);
+  }, [cases, assetFilter, slaFilter, stageFilter, searchQuery]);
+
+  const casesPagination = usePaginatedList(visibleCases, 10);
 
   async function handleCreateCase(e: FormEvent) {
     e.preventDefault();
@@ -192,136 +204,268 @@ function KanbanCasesInner() {
         <div className="vnsg-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
           <div>
             <h1 className="text-base font-black text-slate-900">
-              Bảng Kanban 7 Giai đoạn Thẩm định giá Toàn Trình
+              Quản lý 7 Giai đoạn Thẩm định giá Tự Động Toàn Trình
             </h1>
             <p className="text-xs text-slate-500">
               Theo dõi SLA Heatmap và cưỡng chế Hard Gates Luật Giá 16/2023 cho từng hồ sơ
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Lọc nhóm tài sản"
-              value={assetFilter}
-              onChange={(e) => setAssetFilter(e.target.value)}
-              className="vnsg-glass-input rounded-xl px-3 py-1.5 text-xs font-semibold"
-            >
-              <option value="ALL">Tất cả 5 nhóm tài sản</option>
-              <option value="REAL_ESTATE">Bất động sản (TT 42)</option>
-              <option value="MACHINERY">Máy móc thiết bị (TT 32)</option>
-              <option value="VEHICLE">Phương tiện vận tải (TT 32)</option>
-              <option value="ENTERPRISE">Doanh nghiệp (TT 36)</option>
-              <option value="INTANGIBLE">Tài sản vô hình (TT 37)</option>
-            </select>
-            <select
-              aria-label="Lọc trạng thái SLA"
-              value={slaFilter}
-              onChange={(e) => setSlaFilter(e.target.value)}
-              className="vnsg-glass-input rounded-xl px-3 py-1.5 text-xs font-semibold"
-            >
-              <option value="ALL">Mọi mức SLA</option>
-              <option value="ON_TRACK">Đúng hạn</option>
-              <option value="WARNING">Cảnh báo &lt; 20%</option>
-              <option value="BREACHED">Quá hạn SLA</option>
-            </select>
+            <div className="w-48">
+              <SearchableSelect
+                ariaLabel="Lọc nhóm tài sản"
+                value={assetFilter}
+                onChange={setAssetFilter}
+                searchPlaceholder="Tìm nhóm tài sản..."
+                options={[
+                  { value: 'ALL', label: 'Tất cả 5 nhóm tài sản' },
+                  { value: 'REAL_ESTATE', label: 'Bất động sản (TT 42)' },
+                  { value: 'MACHINERY', label: 'Máy móc thiết bị (TT 32)' },
+                  { value: 'VEHICLE', label: 'Phương tiện vận tải (TT 32)' },
+                  { value: 'ENTERPRISE', label: 'Doanh nghiệp (TT 36)' },
+                  { value: 'INTANGIBLE', label: 'Tài sản vô hình (TT 37)' },
+                ]}
+              />
+            </div>
+            <div className="w-44">
+              <SearchableSelect
+                ariaLabel="Lọc giai đoạn"
+                value={stageFilter}
+                onChange={setStageFilter}
+                searchPlaceholder="Tìm giai đoạn..."
+                options={[
+                  { value: 'ALL', label: 'Tất cả 7 giai đoạn' },
+                  ...VNSG_STAGE_ORDER.map((st) => ({ value: st, label: STAGE_TITLES[st] })),
+                ]}
+              />
+            </div>
+            <div className="w-40">
+              <SearchableSelect
+                ariaLabel="Lọc trạng thái SLA"
+                value={slaFilter}
+                onChange={setSlaFilter}
+                searchPlaceholder="Tìm SLA..."
+                options={[
+                  { value: 'ALL', label: 'Mọi mức SLA' },
+                  { value: 'ON_TRACK', label: 'Đúng hạn' },
+                  { value: 'WARNING', label: 'Cảnh báo < 20%' },
+                  { value: 'BREACHED', label: 'Quá hạn SLA' },
+                ]}
+              />
+            </div>
+            <div className="flex rounded-xl bg-white/80 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  pulseStepTransition();
+                  setViewMode('KANBAN');
+                }}
+                className={`rounded-lg px-2.5 py-1.5 ${
+                  viewMode === 'KANBAN' ? 'bg-[#2f6fed] text-white' : 'text-slate-600'
+                }`}
+              >
+                Kanban
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  pulseStepTransition();
+                  setViewMode('TABLE');
+                }}
+                className={`rounded-lg px-2.5 py-1.5 ${
+                  viewMode === 'TABLE' ? 'bg-[#2f6fed] text-white' : 'text-slate-600'
+                }`}
+              >
+                Bảng
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* 7-Stage Kanban Columns */}
+        {/* 7-Stage Kanban Columns OR Paginated Table View */}
         {loading ? (
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3 lg:grid-cols-7">
             {VNSG_STAGE_ORDER.map((s) => (
               <div key={s} className="h-96 animate-pulse rounded-2xl bg-white/60" />
             ))}
           </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3 lg:grid-cols-7">
-            {VNSG_STAGE_ORDER.map((stage) => {
-              const stageCards = visibleCases.filter((c) => c.currentStage === stage);
-              const hasBreach = stageCards.some((c) => c.slaState === 'BREACHED');
-              return (
-                <section
-                  key={stage}
-                  className={`vnsg-glass-card flex min-h-[420px] flex-col rounded-2xl border-t-4 p-3 ${
-                    hasBreach ? 'border-t-rose-600' : 'border-t-[#2f6fed]'
-                  }`}
-                >
-                  <div className="mb-3 flex items-center justify-between border-b border-white/80 pb-2">
-                    <h2 className="text-[11px] font-extrabold text-slate-900">
-                      {STAGE_TITLES[stage]}
-                    </h2>
-                    <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#2f6fed]">
-                      {stageCards.length}
-                    </span>
-                  </div>
-
-                  {stageCards.length === 0 ? (
-                    <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-300/70 p-3 text-center text-[11px] text-slate-400">
-                      Trống
-                    </div>
+        ) : viewMode === 'TABLE' ? (
+          <div className="vnsg-glass-card rounded-[24px] p-5">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-500">
+                    <th className="p-2.5">Mã hồ sơ</th>
+                    <th className="p-2.5">Tài sản &amp; Khách hàng</th>
+                    <th className="p-2.5">Giai đoạn</th>
+                    <th className="p-2.5">Tiến độ</th>
+                    <th className="p-2.5">SLA</th>
+                    <th className="p-2.5 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {casesPagination.pageItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        Không có hồ sơ nào phù hợp bộ lọc.
+                      </td>
+                    </tr>
                   ) : (
-                    <div className="space-y-2.5">
-                      {stageCards.map((card) => (
-                        <article
-                          key={card.id}
-                          className="rounded-xl border border-white/90 bg-white/85 p-3 shadow-sm transition hover:border-[#2f6fed]"
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-mono text-[11px] font-extrabold text-[#2f6fed]">
-                              {card.caseCode}
-                            </span>
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
-                              {card.assetClass}
-                            </span>
-                          </div>
-                          <p className="mt-1.5 line-clamp-2 text-xs font-bold text-slate-900">
-                            {card.assetName}
-                          </p>
-                          <p className="mt-0.5 truncate text-[10px] text-slate-500">
-                            {card.clientName}
-                          </p>
-
-                          <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px]">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-bold ${
-                                card.slaState === 'BREACHED'
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : card.slaState === 'WARNING'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-emerald-100 text-emerald-700'
-                              }`}
-                            >
-                              {card.slaState === 'BREACHED' ? (
-                                <AlertTriangle className="h-2.5 w-2.5" />
-                              ) : card.slaState === 'WARNING' ? (
-                                <Clock className="h-2.5 w-2.5" />
-                              ) : (
-                                <CheckCircle2 className="h-2.5 w-2.5" />
-                              )}
-                              {card.slaState}
-                            </span>
-                            <span className="rounded-full bg-blue-50 px-2 py-0.5 font-mono font-bold text-[#2f6fed]">
-                              CL {card.mandatoryChecklistProgress}
-                            </span>
-                          </div>
-
-                          <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2">
-                            <span className="text-[10px] font-semibold text-slate-500">
-                              TSSS: {card.verifiedComparablesCount}/3
-                            </span>
-                            <Link
-                              href={`/cases/${card.id}`}
-                              className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-[#2f6fed] hover:underline"
-                            >
-                              Xử lý <ArrowRight className="h-3 w-3" />
-                            </Link>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
+                    casesPagination.pageItems.map((card) => (
+                      <tr key={card.id} className="hover:bg-white/75">
+                        <td className="p-2.5 font-mono font-extrabold text-[#2f6fed]">
+                          {card.caseCode}
+                          <p className="text-[10px] font-semibold text-slate-400">{card.assetClass}</p>
+                        </td>
+                        <td className="p-2.5">
+                          <p className="font-bold text-slate-900">{card.assetName}</p>
+                          <p className="text-[11px] text-slate-500">{card.clientName}</p>
+                        </td>
+                        <td className="p-2.5">
+                          <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-bold text-[#2f6fed]">
+                            {STAGE_TITLES[card.currentStage]}
+                          </span>
+                        </td>
+                        <td className="p-2.5 font-mono text-[11px] text-slate-600">
+                          CL {card.mandatoryChecklistProgress} • TSSS {card.verifiedComparablesCount}/3
+                        </td>
+                        <td className="p-2.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              card.slaState === 'BREACHED'
+                                ? 'bg-rose-100 text-rose-700'
+                                : card.slaState === 'WARNING'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-100 text-emerald-700'
+                            }`}
+                          >
+                            {card.slaState}
+                          </span>
+                        </td>
+                        <td className="p-2.5 text-right">
+                          <Link
+                            href={`/cases/${card.id}`}
+                            onClick={() => pulseStepTransition()}
+                            className="vnsg-cobalt-btn inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-bold"
+                          >
+                            Xử lý <ArrowRight className="h-3 w-3" />
+                          </Link>
+                        </td>
+                      </tr>
+                    ))
                   )}
-                </section>
-              );
-            })}
+                </tbody>
+              </table>
+            </div>
+            <DataTablePagination
+              totalItems={casesPagination.totalItems}
+              page={casesPagination.page}
+              pageSize={casesPagination.pageSize}
+              onPageChange={casesPagination.setPage}
+              onPageSizeChange={casesPagination.setPageSize}
+            />
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3 lg:grid-cols-7">
+              {VNSG_STAGE_ORDER.map((stage) => {
+                const stageCards = casesPagination.pageItems.filter((c) => c.currentStage === stage);
+                const hasBreach = stageCards.some((c) => c.slaState === 'BREACHED');
+                return (
+                  <section
+                    key={stage}
+                    className={`vnsg-glass-card flex min-h-[420px] flex-col rounded-2xl border-t-4 p-3 ${
+                      hasBreach ? 'border-t-rose-600' : 'border-t-[#2f6fed]'
+                    }`}
+                  >
+                    <div className="mb-3 flex items-center justify-between border-b border-white/80 pb-2">
+                      <h2 className="text-[11px] font-extrabold text-slate-900">
+                        {STAGE_TITLES[stage]}
+                      </h2>
+                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#2f6fed]">
+                        {stageCards.length}
+                      </span>
+                    </div>
+
+                    {stageCards.length === 0 ? (
+                      <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-300/70 p-3 text-center text-[11px] text-slate-400">
+                        Trống
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {stageCards.map((card) => (
+                          <article
+                            key={card.id}
+                            className="rounded-xl border border-white/90 bg-white/85 p-3 shadow-sm transition hover:border-[#2f6fed]"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono text-[11px] font-extrabold text-[#2f6fed]">
+                                {card.caseCode}
+                              </span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                                {card.assetClass}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 line-clamp-2 text-xs font-bold text-slate-900">
+                              {card.assetName}
+                            </p>
+                            <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                              {card.clientName}
+                            </p>
+
+                            <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px]">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-bold ${
+                                  card.slaState === 'BREACHED'
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : card.slaState === 'WARNING'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-emerald-100 text-emerald-700'
+                                }`}
+                              >
+                                {card.slaState === 'BREACHED' ? (
+                                  <AlertTriangle className="h-2.5 w-2.5" />
+                                ) : card.slaState === 'WARNING' ? (
+                                  <Clock className="h-2.5 w-2.5" />
+                                ) : (
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                )}
+                                {card.slaState}
+                              </span>
+                              <span className="rounded-full bg-blue-50 px-2 py-0.5 font-mono font-bold text-[#2f6fed]">
+                                CL {card.mandatoryChecklistProgress}
+                              </span>
+                            </div>
+
+                            <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2">
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                TSSS: {card.verifiedComparablesCount}/3
+                              </span>
+                              <Link
+                                href={`/cases/${card.id}`}
+                                onClick={() => pulseStepTransition()}
+                                className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-[#2f6fed] hover:underline"
+                              >
+                                Xử lý <ArrowRight className="h-3 w-3" />
+                              </Link>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+            <div className="vnsg-glass-card rounded-2xl px-4 pb-3 pt-1">
+              <DataTablePagination
+                totalItems={casesPagination.totalItems}
+                page={casesPagination.page}
+                pageSize={casesPagination.pageSize}
+                onPageChange={casesPagination.setPage}
+                onPageSizeChange={casesPagination.setPageSize}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -361,17 +505,19 @@ function KanbanCasesInner() {
                   <label className="mb-1 block text-xs font-bold text-slate-700">
                     Nhóm Tài sản (tự sinh Checklist chuẩn 2024) *
                   </label>
-                  <select
+                  <SearchableSelect
                     value={assetClass}
-                    onChange={(e) => setAssetClass(e.target.value as VnsgAssetClass)}
-                    className="vnsg-glass-input w-full rounded-xl px-3 py-2.5 text-xs font-bold"
-                  >
-                    <option value="REAL_ESTATE">Bất động sản (Thông tư 42/2024)</option>
-                    <option value="MACHINERY">Máy móc thiết bị (Thông tư 32/2024)</option>
-                    <option value="VEHICLE">Phương tiện vận tải (Thông tư 32/2024)</option>
-                    <option value="ENTERPRISE">Doanh nghiệp (Thông tư 36/2024)</option>
-                    <option value="INTANGIBLE">Tài sản vô hình (Thông tư 37/2024)</option>
-                  </select>
+                    onChange={(val) => setAssetClass(val as VnsgAssetClass)}
+                    searchPlaceholder="Tìm nhanh nhóm tài sản..."
+                    buttonClassName="py-2.5 font-bold"
+                    options={[
+                      { value: 'REAL_ESTATE', label: 'Bất động sản (Thông tư 42/2024)' },
+                      { value: 'MACHINERY', label: 'Máy móc thiết bị (Thông tư 32/2024)' },
+                      { value: 'VEHICLE', label: 'Phương tiện vận tải (Thông tư 32/2024)' },
+                      { value: 'ENTERPRISE', label: 'Doanh nghiệp (Thông tư 36/2024)' },
+                      { value: 'INTANGIBLE', label: 'Tài sản vô hình (Thông tư 37/2024)' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
@@ -470,17 +616,18 @@ function KanbanCasesInner() {
                     />
                   </div>
                   <div className="flex gap-2">
-                    <div className="w-24">
+                    <div className="w-28">
                       <label className="mb-1 block text-[11px] font-bold text-slate-700">Loại</label>
-                      <select
+                      <SearchableSelect
                         value={ownerIdType}
-                        onChange={(e) => setOwnerIdType(e.target.value as 'CCCD' | 'MST' | 'PASSPORT')}
-                        className="vnsg-glass-input w-full rounded-xl px-2 py-2 text-xs"
-                      >
-                        <option value="CCCD">CCCD</option>
-                        <option value="MST">MST</option>
-                        <option value="PASSPORT">HC</option>
-                      </select>
+                        onChange={(val) => setOwnerIdType(val as 'CCCD' | 'MST' | 'PASSPORT')}
+                        searchPlaceholder="Loại..."
+                        options={[
+                          { value: 'CCCD', label: 'CCCD' },
+                          { value: 'MST', label: 'MST' },
+                          { value: 'PASSPORT', label: 'Hộ chiếu' },
+                        ]}
+                      />
                     </div>
                     <div className="flex-1">
                       <label className="mb-1 block text-[11px] font-bold text-slate-700">

@@ -715,6 +715,57 @@ CREATE TABLE IF NOT EXISTS "public"."vnsg_auth_otps" (
 CREATE INDEX IF NOT EXISTS "vnsg_auth_otps_email_purpose_idx"
   ON "public"."vnsg_auth_otps"("email", "purpose", "expires_at");
 
+-- CreateTable (22. vnsg_system_modules — Phân hệ & Chức năng nghiệp vụ quản trị bởi ROOT_ADMIN)
+CREATE TABLE IF NOT EXISTS "public"."vnsg_system_modules" (
+    "id" UUID NOT NULL,
+    "module_code" VARCHAR(64) NOT NULL,
+    "module_name" VARCHAR(200) NOT NULL,
+    "category" VARCHAR(64) NOT NULL DEFAULT 'CORE_VALUATION',
+    "route_path" VARCHAR(200) NOT NULL,
+    "description" TEXT NOT NULL,
+    "is_enabled" BOOLEAN NOT NULL DEFAULT true,
+    "is_core" BOOLEAN NOT NULL DEFAULT false,
+    "sort_order" INTEGER NOT NULL DEFAULT 0,
+    "updated_by_user_id" UUID,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "vnsg_system_modules_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "vnsg_system_modules_module_code_key"
+  ON "public"."vnsg_system_modules"("module_code");
+CREATE INDEX IF NOT EXISTS "vnsg_system_modules_cat_idx"
+  ON "public"."vnsg_system_modules"("category", "is_enabled", "sort_order");
+
+-- CreateTable (23. vnsg_notifications — Chuông Vàng Thông báo Tác vụ & Điều hướng Hồ sơ)
+CREATE TABLE IF NOT EXISTS "public"."vnsg_notifications" (
+    "id" UUID NOT NULL,
+    "tenant_id" UUID NOT NULL,
+    "recipient_user_id" UUID NOT NULL,
+    "actor_user_id" UUID,
+    "case_id" UUID,
+    "category" VARCHAR(40) NOT NULL DEFAULT 'WORKFLOW',
+    "severity" VARCHAR(24) NOT NULL DEFAULT 'ACTION_REQUIRED',
+    "title" VARCHAR(255) NOT NULL,
+    "message" TEXT NOT NULL,
+    "target_url" VARCHAR(500) NOT NULL,
+    "is_read" BOOLEAN NOT NULL DEFAULT false,
+    "read_at" TIMESTAMP(3),
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "vnsg_notifications_pkey" PRIMARY KEY ("id")
+);
+
+CREATE INDEX IF NOT EXISTS "vnsg_notifications_inbox_idx"
+  ON "public"."vnsg_notifications"("tenant_id", "recipient_user_id", "is_read", "created_at");
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vnsg_notifications_tenant_id_fkey') THEN
+    ALTER TABLE "public"."vnsg_notifications" ADD CONSTRAINT "vnsg_notifications_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "vnsg_tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+  END IF;
+END $$;
+
 -- ============================================================================
 -- POSTGIS GIST INDEXES, PGVECTOR HNSW, FTS GIN & RÀNG BUỘC PHÁP LÝ (TT 30-31/2024)
 -- ============================================================================
@@ -753,5 +804,18 @@ VALUES
   (gen_random_uuid(), 'VNSG_WAF_SQLI_001', 'PAYLOAD_WAF', 'CRITICAL', 'BLOCK', 'REGEX', '{"patterns":["union\\s+select","drop\\s+table","or\\s+1\\s*=\\s*1","pg_sleep\\s*\\("]}', 1, true, NOW(), NOW()),
   (gen_random_uuid(), 'VNSG_SCRAPE_COMP_001', 'ANTI_SCRAPING', 'HIGH', 'THROTTLE', 'THRESHOLD', '{"max_requests_per_minute":60,"blocked_ua_substrings":["scrapy","sqlmap","nikto","masscan"]}', 1, true, NOW(), NOW())
 ON CONFLICT (rule_code) DO NOTHING;
+
+-- Seed mặc định 8 Phân hệ Nghiệp vụ Toàn hệ thống trong vnsg_system_modules (Idempotent)
+INSERT INTO public.vnsg_system_modules (id, module_code, module_name, category, route_path, description, is_enabled, is_core, sort_order, created_at, updated_at)
+VALUES
+  (gen_random_uuid(), 'MOD_DASHBOARD', 'Tổng quan Điều hành & SLA', 'CORE_VALUATION', '/dashboard', 'Bảng điều khiển chỉ số KPI, biểu đồ 7 giai đoạn, 5 nhóm tài sản và hộp thư điểm nghẽn SLA.', true, true, 10, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_CASES_7STAGE', 'Hồ sơ Thẩm định 7 Giai đoạn', 'CORE_VALUATION', '/cases', 'Quản lý toàn trình từ Stage 1 tiếp nhận XĐLI đến Stage 7 lưu trữ WORM 10 năm.', true, true, 20, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_FIELD_PWA', 'Khảo sát Hiện trường Offline PWA', 'CORE_VALUATION', '/survey', 'Check-in GPS thực tế, đóng dấu Watermark SHA-256 ảnh hiện trường và chữ ký dẫn khảo sát.', true, false, 30, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_COMP_GIS', 'Kho Tài sản So sánh & Bản đồ GIS', 'CORE_VALUATION', '/comparables', 'Truy vấn bán kính PostGIS và quản lý chứng cứ tối thiểu 03 TSSS chuẩn TT 31/2024.', true, false, 40, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_CALC_DECIMAL', 'Bảng tính No-Excel 4 Phương pháp Decimal', 'CORE_VALUATION', '/cases', 'Động cơ tính giá chính xác tuyệt đối theo TT 32, 36, 37, 42/2024 và cảnh báo ngưỡng tự động.', true, true, 50, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_CERT_GOVERNANCE', 'Chứng thư WORM, Pháp chế & Nhân sự', 'GOVERNANCE', '/certificates', 'Ký số Chứng thư QR Ed25519, Thẻ TĐV NĐ 78, Danh sách XĐLI Luật Giá 16/2023 và Phân quyền User.', true, true, 60, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_QR_VERIFY', 'Cổng Tra cứu QR Chứng thư Công khai', 'PUBLIC_PORTAL', '/verify', 'Xác thực chữ ký số Ed25519 Chứng thư thẩm định giá trong 3 giây cho Ngân hàng & Đối tác.', true, false, 70, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_FAQ_PORTAL', 'Cổng Câu hỏi Thường gặp (FAQ)', 'PUBLIC_PORTAL', '/faq', 'Giải đáp chuẩn mực pháp lý và hướng dẫn sử dụng hệ thống cho người dùng.', true, false, 80, NOW(), NOW())
+ON CONFLICT (module_code) DO NOTHING;
 
 COMMIT;

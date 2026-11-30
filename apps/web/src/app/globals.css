@@ -97,6 +97,110 @@ body {
   box-shadow: 0 0 0 3px rgba(59, 123, 248, 0.18);
 }
 
+/* Metallic Burnished Gold Branding matching Golden Dragon Shield */
+.vnsg-gold-title {
+  background: linear-gradient(
+    180deg,
+    #f2d179 0%,
+    #d29b2d 32%,
+    #9f6d18 68%,
+    #6e470c 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 1px rgba(110, 71, 12, 0.25));
+}
+
+.vnsg-slogan-badge {
+  background: linear-gradient(135deg, #fff9ea 0%, #f9e6b3 52%, #f1d285 100%);
+  border: 1px solid rgba(196, 143, 38, 0.78);
+  color: #744a0c;
+  box-shadow:
+    0 4px 12px -4px rgba(180, 124, 24, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* Radiant Golden Dragon Halo & Smooth Splash Animations */
+@keyframes vnsgHaloPulse {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+
+@keyframes vnsgHaloSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vnsgDragonFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes vnsgProgressShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes vnsgBellPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(217, 154, 38, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(217, 154, 38, 0);
+  }
+}
+
+.vnsg-dragon-halo-glow {
+  animation: vnsgHaloPulse 2.4s ease-in-out infinite;
+}
+
+.vnsg-dragon-halo-ring {
+  animation: vnsgHaloSpin 10s linear infinite;
+}
+
+.vnsg-dragon-float {
+  animation: vnsgDragonFloat 2.6s ease-in-out infinite;
+}
+
+.vnsg-progress-shimmer {
+  animation: vnsgProgressShimmer 1.35s linear infinite;
+}
+
+.vnsg-golden-bell {
+  background: linear-gradient(135deg, #fff6db 0%, #f8d87b 55%, #d69c2c 100%);
+  border: 1px solid rgba(185, 130, 26, 0.85);
+  color: #6b4308;
+  box-shadow:
+    0 6px 16px -6px rgba(184, 128, 24, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.vnsg-golden-bell-active {
+  animation: vnsgBellPulse 2.2s ease-in-out infinite;
+}
+
 @media print {
   body {
     background: #ffffff !important;

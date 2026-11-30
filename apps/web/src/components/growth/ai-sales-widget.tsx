@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { MessageSquare, X, Send, Shield, Sparkles, CheckCircle2 } from 'lucide-react';
 import { computeLeadScore, type VnsgLeadSegment } from '@valuos/valuation-rules';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { vnsgApiRequest } from '@/lib/api-client';
 
 interface ChatMessage {
@@ -264,15 +265,16 @@ export function AiSalesWidget() {
             <form onSubmit={handleLeadSubmit} className="space-y-2.5 text-xs">
               <div>
                 <label className="mb-1 block font-semibold text-[var(--vnsg-text-primary)]">Phân khúc</label>
-                <select
+                <SearchableSelect
                   value={leadSegment}
-                  onChange={(e) => setLeadSegment(e.target.value as VnsgLeadSegment)}
-                  className="w-full rounded-lg border border-[var(--vnsg-border-strong)] bg-white px-3 py-2"
-                >
-                  <option value="APPRAISAL_FIRM">Công ty Thẩm định giá (B2B SaaS)</option>
-                  <option value="BANK">Khối Định giá Ngân hàng (Open API)</option>
-                  <option value="ASSET_OWNER">Cần thuê thẩm định tài sản (B2B2C)</option>
-                </select>
+                  onChange={(val) => setLeadSegment(val as VnsgLeadSegment)}
+                  searchPlaceholder="Tìm nhanh phân khúc..."
+                  options={[
+                    { value: 'APPRAISAL_FIRM', label: 'Công ty Thẩm định giá (B2B SaaS)' },
+                    { value: 'BANK', label: 'Khối Định giá Ngân hàng (Open API)' },
+                    { value: 'ASSET_OWNER', label: 'Cần thuê thẩm định tài sản (B2B2C)' },
+                  ]}
+                />
               </div>
               <input
                 required

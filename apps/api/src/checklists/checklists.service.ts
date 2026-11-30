@@ -1,10 +1,11 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import type { UpdateChecklistItemDto, VnsgUserRole } from '@valuos/shared-types';
 import { VNSG_LEGAL_THRESHOLDS } from '@valuos/valuation-rules';
 import { PrismaService } from '../common/prisma.service';
 import { VnsgDomainException } from '../common/envelope';
 import { AuthService } from '../auth/auth.service';
 import { VnsgShieldService } from '../shield/shield.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class ChecklistsService {
@@ -12,6 +13,7 @@ export class ChecklistsService {
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
     private readonly shield: VnsgShieldService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   public async updateChecklistItem(
@@ -33,7 +35,7 @@ export class ChecklistsService {
     }
 
     if (dto.status === 'WAIVED_BY_DIRECTOR') {
-      if (actorRole !== 'DIRECTOR' && actorRole !== 'SUPER_ADMIN') {
+      if (actorRole !== 'DIRECTOR' && actorRole !== 'SUPER_ADMIN' && actorRole !== 'ROOT_ADMIN') {
         throw new VnsgDomainException(
           HttpStatus.FORBIDDEN,
           'DIRECTOR_ROLE_REQUIRED',
@@ -131,6 +133,22 @@ export class ChecklistsService {
         },
       });
     }
+
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles:
+        dto.status === 'REJECTED'
+          ? ['CS_ADMIN', 'CLIENT_BANK', 'APPRAISER_STAFF', 'ROOT_ADMIN']
+          : ['APPRAISER_STAFF', 'DIRECTOR', 'ROOT_ADMIN'],
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId: item.caseId,
+      category: 'CHECKLIST_UPDATED',
+      severity: dto.status === 'REJECTED' ? 'WARNING' : 'INFO',
+      title: `Checklist "${item.itemCode}" cập nhật sang ${dto.status}`,
+      message: `${item.itemName}${dto.rejectionReason ? ` — ${dto.rejectionReason}` : ''}`,
+      targetUrl: `/cases/${item.caseId}?tab=checklist`,
+    });
 
     return updated;
   }

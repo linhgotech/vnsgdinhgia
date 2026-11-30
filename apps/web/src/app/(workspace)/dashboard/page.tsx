@@ -24,6 +24,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import {
+  DataTablePagination,
+  usePaginatedList,
+} from '@/components/ui/data-table-pagination';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useRbac } from '@/hooks/use-rbac';
 import { vnsgApiRequest } from '@/lib/api-client';
 
@@ -91,6 +96,7 @@ export default function ExecutiveRoleDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [slaTab, setSlaTab] = useState<'ALL' | 'ON_TRACK' | 'WARNING' | 'BREACHED'>('ALL');
   const [assetFilter, setAssetFilter] = useState<string>('ALL');
+  const [stageFilter, setStageFilter] = useState<string>('ALL');
 
   useEffect(() => {
     if (!user) return;
@@ -134,6 +140,7 @@ export default function ExecutiveRoleDashboardPage() {
     return cases.filter((c) => {
       if (slaTab !== 'ALL' && c.slaState !== slaTab) return false;
       if (assetFilter !== 'ALL' && c.assetClass !== assetFilter) return false;
+      if (stageFilter !== 'ALL' && c.currentStage !== stageFilter) return false;
       if (
         q &&
         !`${c.caseCode} ${c.assetName} ${c.clientName}`.toLowerCase().includes(q)
@@ -142,7 +149,9 @@ export default function ExecutiveRoleDashboardPage() {
       }
       return true;
     });
-  }, [cases, slaTab, assetFilter, searchQuery]);
+  }, [cases, slaTab, assetFilter, stageFilter, searchQuery]);
+
+  const casesPagination = usePaginatedList(filteredCases, 5);
 
   const stageValues = VNSG_STAGE_ORDER.map((st) => summary?.stageCounts?.[st] ?? 0);
   const maxStageVal = Math.max(1, ...stageValues);
@@ -523,12 +532,25 @@ export default function ExecutiveRoleDashboardPage() {
                   </button>
                 ))}
               </div>
-              <Link
-                href="/cases"
-                className="text-xs font-bold text-[#2f6fed] hover:underline"
-              >
-                Xem toàn bộ Kanban →
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-44">
+                  <SearchableSelect
+                    value={stageFilter}
+                    onChange={setStageFilter}
+                    options={[
+                      { value: 'ALL', label: 'Tất cả 7 giai đoạn' },
+                      ...VNSG_STAGE_ORDER.map((st) => ({ value: st, label: STAGE_SHORT[st] })),
+                    ]}
+                    searchPlaceholder="Tìm nhanh giai đoạn..."
+                  />
+                </div>
+                <Link
+                  href="/cases"
+                  className="text-xs font-bold text-[#2f6fed] hover:underline"
+                >
+                  Xem toàn bộ Kanban →
+                </Link>
+              </div>
             </div>
 
             <div className="mt-4 overflow-x-auto">
@@ -538,7 +560,7 @@ export default function ExecutiveRoleDashboardPage() {
                     <div key={n} className="h-14 animate-pulse rounded-2xl bg-white/75" />
                   ))}
                 </div>
-              ) : filteredCases.length === 0 ? (
+              ) : casesPagination.pageItems.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/50 p-8 text-center">
                   <Sparkles className="mx-auto mb-2 h-6 w-6 text-[#2f6fed]" />
                   <p className="text-sm font-bold text-slate-800">
@@ -560,7 +582,7 @@ export default function ExecutiveRoleDashboardPage() {
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {filteredCases.slice(0, 8).map((c) => {
+                  {casesPagination.pageItems.map((c) => {
                     const meta = ASSET_META[c.assetClass] ?? ASSET_META.REAL_ESTATE;
                     const valueLabel = c.finalConcludedValueVnd
                       ? `${(Number(c.finalConcludedValueVnd) / 1_000_000_000).toFixed(2)} tỷ`
@@ -634,6 +656,14 @@ export default function ExecutiveRoleDashboardPage() {
                   })}
                 </div>
               )}
+
+              <DataTablePagination
+                totalItems={casesPagination.totalItems}
+                page={casesPagination.page}
+                pageSize={casesPagination.pageSize}
+                onPageChange={casesPagination.setPage}
+                onPageSizeChange={casesPagination.setPageSize}
+              />
             </div>
           </section>
         </div>

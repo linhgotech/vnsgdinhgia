@@ -52,11 +52,11 @@ export class GovernanceService {
     actor: GovernanceActorContext,
     dto: AdminCreateUserDto,
   ) {
-    if (dto.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+    if (actor.role !== 'ROOT_ADMIN') {
       throw new VnsgDomainException(
         HttpStatus.FORBIDDEN,
-        'PRIVILEGE_ESCALATION_BLOCKED',
-        'Chỉ Quản trị Hệ thống Cấp cao (SUPER_ADMIN) mới có quyền cấp vai trò SUPER_ADMIN.',
+        'ROOT_ADMIN_REQUIRED',
+        'Chỉ Root Admin mới có toàn quyền thêm mới tài khoản người dùng. Các quản trị viên khác chỉ có quyền vô hiệu hóa.',
       );
     }
 
@@ -69,7 +69,7 @@ export class GovernanceService {
       throw new VnsgDomainException(
         HttpStatus.CONFLICT,
         'EMAIL_ALREADY_REGISTERED',
-        'Địa chỉ Gmail này đã tồn tại trên hệ thống ĐỊNH GIÁ Toàn Trình.',
+        'Địa chỉ Gmail này đã tồn tại trên hệ thống ĐỊNH GIÁ Tự Động Toàn Trình.',
       );
     }
 
@@ -99,7 +99,7 @@ export class GovernanceService {
       tenantId,
       entityType: 'USER',
       entityId: created.id,
-      action: 'USER_CREATED_BY_ADMIN',
+      action: 'USER_CREATED_BY_ROOT_ADMIN',
       actorUserId: actor.userId,
       payload: {
         email: created.email,
@@ -128,15 +128,28 @@ export class GovernanceService {
       );
     }
 
-    if (
-      (target.role === 'SUPER_ADMIN' || dto.role === 'SUPER_ADMIN') &&
-      actor.role !== 'SUPER_ADMIN'
-    ) {
+    if (target.role === 'ROOT_ADMIN' && actor.role !== 'ROOT_ADMIN') {
       throw new VnsgDomainException(
         HttpStatus.FORBIDDEN,
-        'PRIVILEGE_ESCALATION_BLOCKED',
-        'Chỉ Quản trị Hệ thống Cấp cao (SUPER_ADMIN) mới được phép thay đổi quyền SUPER_ADMIN.',
+        'ROOT_ADMIN_PROTECTED',
+        'Không được phép tác động vào tài khoản Root Admin tối cao.',
       );
+    }
+
+    // Các quản trị viên khác (không phải ROOT_ADMIN) CHỈ có quyền vô hiệu hóa (isActive = false)
+    if (actor.role !== 'ROOT_ADMIN') {
+      const isDisableOnly =
+        dto.isActive === false &&
+        dto.role === undefined &&
+        dto.fullName === undefined &&
+        dto.newPassword === undefined;
+      if (!isDisableOnly) {
+        throw new VnsgDomainException(
+          HttpStatus.FORBIDDEN,
+          'ROOT_ADMIN_REQUIRED',
+          'Chỉ Root Admin có quyền chỉnh sửa, nâng/hạ vai trò hoặc kích hoạt lại tài khoản. Các quản trị viên khác chỉ có quyền vô hiệu hóa.',
+        );
+      }
     }
 
     if (
@@ -182,9 +195,10 @@ export class GovernanceService {
       tenantId,
       entityType: 'USER',
       entityId: updated.id,
-      action: 'USER_RBAC_UPDATED',
+      action: dto.isActive === false ? 'USER_DISABLED' : 'USER_RBAC_UPDATED',
       actorUserId: actor.userId,
       payload: {
+        actorRole: actor.role,
         previousRole: target.role,
         newRole: updated.role,
         previousActive: target.isActive,
@@ -194,6 +208,64 @@ export class GovernanceService {
     });
 
     return updated;
+  }
+
+  public async deleteUser(
+    tenantId: string,
+    actor: GovernanceActorContext,
+    targetUserId: string,
+  ) {
+    if (actor.role !== 'ROOT_ADMIN') {
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'ROOT_ADMIN_REQUIRED',
+        'Chỉ Root Admin có quyền xóa tài khoản người dùng. Các quản trị viên khác chỉ có quyền vô hiệu hóa.',
+      );
+    }
+    if (targetUserId === actor.userId) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'SELF_LOCKOUT_PREVENTED',
+        'Không thể tự xóa tài khoản Root Admin đang đăng nhập.',
+      );
+    }
+
+    const target = await this.prisma.vnsgUser.findFirst({
+      where: { id: targetUserId, tenantId },
+      select: { id: true, email: true, role: true },
+    });
+    if (!target) {
+      throw new VnsgDomainException(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+    }
+
+    try {
+      await this.prisma.vnsgUser.delete({ where: { id: target.id } });
+    } catch {
+      await this.prisma.vnsgUser.update({
+        where: { id: target.id },
+        data: { isActive: false, refreshTokenFamilyHash: null },
+      });
+      await this.shield.appendAuditRecord({
+        tenantId,
+        entityType: 'USER',
+        entityId: target.id,
+        action: 'USER_SOFT_DISABLED_WORM_LOCKED',
+        actorUserId: actor.userId,
+        payload: { email: target.email, reason: 'Có hồ sơ/chứng thư ràng buộc lưu trữ 10 năm' },
+      });
+      return { deleted: false, deactivated: true, email: target.email };
+    }
+
+    await this.shield.appendAuditRecord({
+      tenantId,
+      entityType: 'USER',
+      entityId: target.id,
+      action: 'USER_DELETED_BY_ROOT_ADMIN',
+      actorUserId: actor.userId,
+      payload: { email: target.email, role: target.role },
+    });
+
+    return { deleted: true, deactivated: false, email: target.email };
   }
 
   public async listLicenses(tenantId: string) {

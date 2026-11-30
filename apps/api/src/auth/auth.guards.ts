@@ -88,7 +88,11 @@ export class VnsgRolesGuard implements CanActivate {
         'Không tìm thấy phiên người dùng đã xác thực.',
       );
     }
-    if (user.role === 'SUPER_ADMIN' || requiredRoles.includes(user.role)) {
+    const isRootOnly = requiredRoles.length === 1 && requiredRoles[0] === 'ROOT_ADMIN';
+    if (user.role === 'ROOT_ADMIN') {
+      return true;
+    }
+    if (!isRootOnly && (user.role === 'SUPER_ADMIN' || requiredRoles.includes(user.role))) {
       return true;
     }
     throw new VnsgDomainException(

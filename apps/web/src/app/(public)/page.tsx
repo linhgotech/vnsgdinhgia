@@ -23,12 +23,14 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import {
   getRememberedLoginEmail,
   saveRememberedLoginEmail,
   useVnsgSessionStore,
   type VnsgSessionUser,
 } from '@/hooks/use-rbac';
+import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import { VnsgApiError, vnsgApiRequest } from '@/lib/api-client';
 
 type AuthMode = 'LOGIN' | 'REGISTER' | 'FORGOT';
@@ -48,6 +50,9 @@ export default function AuthGatewayHomePage() {
   const hydrated = useVnsgSessionStore((s) => s.hydrated);
   const hydrateSession = useVnsgSessionStore((s) => s.hydrateSession);
   const setSession = useVnsgSessionStore((s) => s.setSession);
+  const triggerSplash = useUiTransitionStore((s) => s.triggerSplash);
+  const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
+  const authSplashPendingRef = useRef(false);
 
   const [mode, setMode] = useState<AuthMode>('LOGIN');
   const [busy, setBusy] = useState(false);
@@ -68,6 +73,8 @@ export default function AuthGatewayHomePage() {
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPw, setRegConfirmPw] = useState('');
+  const [regShowPw, setRegShowPw] = useState(false);
+  const [regShowConfirmPw, setRegShowConfirmPw] = useState(false);
   const [regRole, setRegRole] = useState<VnsgSelfRegisterRole>('DIRECTOR');
   const [regCompanyName, setRegCompanyName] = useState('');
   const [regTenantCode, setRegTenantCode] = useState('VNSG-DEFAULT');
@@ -78,6 +85,8 @@ export default function AuthGatewayHomePage() {
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [forgotShowPw, setForgotShowPw] = useState(false);
+  const [forgotShowConfirmPw, setForgotShowConfirmPw] = useState(false);
   const [otpCountdownSec, setOtpCountdownSec] = useState(0);
   const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
 
@@ -91,7 +100,7 @@ export default function AuthGatewayHomePage() {
   }, [hydrateSession]);
 
   useEffect(() => {
-    if (hydrated && user) {
+    if (hydrated && user && !authSplashPendingRef.current) {
       router.replace('/dashboard');
     }
   }, [hydrated, user, router]);
@@ -124,8 +133,17 @@ export default function AuthGatewayHomePage() {
         },
       });
       saveRememberedLoginEmail(loginEmail, rememberMe);
+      authSplashPendingRef.current = true;
       setSession(res.user, res.accessToken, res.rememberMe);
-      router.replace('/dashboard');
+      triggerSplash({
+        durationMs: 2500,
+        noticeText: `Đăng nhập thành công — Xin chào ${res.user.fullName}!`,
+        noticeTone: 'success',
+        onComplete: () => {
+          authSplashPendingRef.current = false;
+          router.replace('/dashboard');
+        },
+      });
     } catch (err) {
       if (err instanceof VnsgApiError) {
         if (err.code === 'MFA_TOTP_REQUIRED') {
@@ -180,8 +198,21 @@ export default function AuthGatewayHomePage() {
         },
       });
       saveRememberedLoginEmail(cleanedEmail, true);
+      setBanner({
+        type: 'success',
+        text: 'Đăng ký tài khoản Gmail thành công! Đang khởi tạo không gian làm việc của bạn...',
+      });
+      authSplashPendingRef.current = true;
       setSession(res.user, res.accessToken, true);
-      router.replace('/dashboard');
+      triggerSplash({
+        durationMs: 2500,
+        noticeText: 'Đăng ký tài khoản thành công! Đang khởi tạo không gian làm việc...',
+        noticeTone: 'success',
+        onComplete: () => {
+          authSplashPendingRef.current = false;
+          router.replace('/dashboard');
+        },
+      });
     } catch (err) {
       setBanner({
         type: 'error',
@@ -299,116 +330,77 @@ export default function AuthGatewayHomePage() {
   return (
     <div className="flex min-h-screen flex-col p-3 sm:p-5 lg:p-8">
       <div className="vnsg-glass-shell mx-auto flex w-full max-w-[1440px] flex-1 flex-col overflow-hidden rounded-[30px]">
-        {/* Top Frosted Header Menu */}
+        {/* Top Frosted Header (Chỉ giữ BrandLogo vàng đồng nổi bật — FAQ & Tra cứu QR đã đưa vào thẻ chính) */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/75 bg-white/35 px-6 py-4">
           <BrandLogo href="/" size="md" />
-
-          <nav aria-label="Menu công khai" className="flex flex-wrap items-center gap-2.5">
-            <Link
-              href="/verify"
-              className="vnsg-glass-pill inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-slate-700 transition hover:text-[#2f6fed]"
-            >
-              <QrCode className="h-4 w-4 text-[#2f6fed]" />
-              Tra cứu QR Chứng thư
-            </Link>
-            <Link
-              href="/faq"
-              className="vnsg-glass-pill inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-slate-700 transition hover:text-[#2f6fed]"
-            >
-              <HelpCircle className="h-4 w-4 text-[#b68d4c]" />
-              FAQ &amp; Pháp lý
-            </Link>
-          </nav>
         </header>
 
         {/* Main Split Luxury Auth Grid */}
         <main className="grid flex-1 grid-cols-1 items-center gap-8 p-6 sm:p-10 lg:grid-cols-12 lg:p-12">
-          {/* Left Column: Frosted Hologram Prestige Showcase */}
-          <section className="space-y-6 lg:col-span-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#d9be8b]/70 bg-white/80 px-3.5 py-1.5 text-[11px] font-bold text-[#8c672b] shadow-sm">
-              <Sparkles className="h-3.5 w-3.5 text-[#b68d4c]" />
-              Chuẩn Luật Giá 16/2023/QH15 • NĐ 78/2024 • Hệ Thông tư 30–42/2024/TT-BTC
-            </div>
+          {/* Left Column: Redesigned Prominent Hero Hologram Card (Nội dung Hình 2 + 2 nút FAQ & Tra cứu QR) */}
+          <section className="lg:col-span-6">
+            <div className="vnsg-hologram-card rounded-[28px] p-7 sm:p-9">
+              <div className="relative z-10 space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[#d9b25f]/80 bg-white/85 px-3.5 py-1.5 text-[11px] font-bold text-[#7a5010] shadow-sm">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#c7932e]" />
+                    <span>Chuẩn Luật Giá 16/2023/QH15 • NĐ 78/2024 • Hệ Thông tư 30–42/2024/TT-BTC</span>
+                  </div>
 
-            <div>
-              <h1 className="text-3xl font-black leading-tight tracking-tight text-slate-900 sm:text-4xl lg:text-[42px]">
-                Hệ điều hành{' '}
-                <span className="bg-gradient-to-r from-[#1e3a8a] via-[#2f6fed] to-[#8c672b] bg-clip-text text-transparent">
-                  ĐỊNH GIÁ
-                </span>{' '}
-                Toàn Trình
-              </h1>
-              <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-600">
-                Nền tảng thẩm định giá khép kín chuẩn pháp lý Việt Nam: phân quyền Zero-Trust 6 vai
-                trò, tự động khóa Hard Gates 7 giai đoạn, tính giá số học Decimal không dùng Excel,
-                ký số Chứng thư QR Ed25519 và lưu trữ bất biến WORM 10 năm.
-              </p>
-            </div>
-
-            {/* Iridescent Hologram Card (Inspired by Luxury Fintech Glass Reference) */}
-            <div className="vnsg-hologram-card rounded-[24px] p-6">
-              <div className="relative z-10 flex items-start justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="relative flex h-16 w-16 shrink-0 items-center justify-center bg-transparent">
+                  <div className="relative flex h-16 w-16 shrink-0 items-center justify-center">
+                    <div className="vnsg-dragon-halo-glow absolute inset-0 rounded-full bg-[radial-gradient(circle,rgba(245,205,98,0.55)_0%,transparent_72%)] blur-sm" />
                     <Image
                       src="/brand/logo-dinh-gia.png"
-                      alt="Biểu trưng Khiên Rồng ĐỊNH GIÁ"
+                      alt="Biểu trưng Rồng Vàng ĐỊNH GIÁ"
                       width={64}
                       height={64}
                       priority
-                      className="h-full w-full object-contain drop-shadow-[0_8px_18px_rgba(140,103,43,0.38)]"
+                      className="relative z-10 h-full w-full object-contain drop-shadow-[0_8px_18px_rgba(180,124,24,0.48)]"
                     />
                   </div>
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#8c672b]">
-                      VNSG-Shield Core
-                    </p>
-                    <p className="mt-0.5 text-lg font-black text-slate-900">
-                      Chứng thư &amp; Hồ sơ Số hóa
-                    </p>
+                </div>
+
+                <div>
+                  <h1 className="text-3xl font-black leading-tight tracking-tight text-slate-900 sm:text-4xl lg:text-[42px]">
+                    Hệ điều hành{' '}
+                    <span className="vnsg-gold-title inline-block">ĐỊNH GIÁ</span>
+                  </h1>
+                  <div className="mt-3">
+                    <span className="vnsg-slogan-badge inline-flex items-center rounded-2xl px-4 py-1.5 text-sm font-black uppercase tracking-[0.18em] sm:text-base">
+                      Tự Động Toàn Trình
+                    </span>
                   </div>
+                  <p className="mt-4 max-w-xl text-sm leading-relaxed text-slate-700">
+                    Nền tảng thẩm định giá khép kín chuẩn pháp lý Việt Nam: phân quyền Zero-Trust đa
+                    cấp chặt chẽ, tự động khóa Hard Gates 7 giai đoạn, tính giá số học Decimal không
+                    dùng Excel, ký số Chứng thư QR Ed25519 và lưu trữ bất biến WORM 10 năm.
+                  </p>
                 </div>
-                <span className="rounded-full border border-white/90 bg-white/80 px-3 py-1 font-mono text-[11px] font-bold text-[#2f6fed]">
-                  RBAC • ZERO-TRUST
-                </span>
-              </div>
 
-              <div className="relative z-10 mt-6 grid grid-cols-3 gap-3">
-                <div className="rounded-2xl border border-white/85 bg-white/65 p-3">
-                  <p className="text-[11px] font-semibold text-slate-500">Quy trình lõi</p>
-                  <p className="mt-1 text-lg font-black text-slate-900">7 Giai đoạn</p>
-                  <p className="text-[10px] font-bold text-emerald-700">Hard Gate tự động</p>
-                </div>
-                <div className="rounded-2xl border border-white/85 bg-white/65 p-3">
-                  <p className="text-[11px] font-semibold text-slate-500">Tài sản chuẩn hóa</p>
-                  <p className="mt-1 text-lg font-black text-slate-900">5 Nhóm TS</p>
-                  <p className="text-[10px] font-bold text-[#2f6fed]">4 PP Decimal</p>
-                </div>
-                <div className="rounded-2xl border border-white/85 bg-white/65 p-3">
-                  <p className="text-[11px] font-semibold text-slate-500">Lưu trữ pháp lý</p>
-                  <p className="mt-1 text-lg font-black text-slate-900">10 Năm</p>
-                  <p className="text-[10px] font-bold text-[#8c672b]">WORM SHA-256</p>
-                </div>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/80 pt-5">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                    <ShieldCheck className="h-4 w-4 text-[#2f6fed]" />
+                    Xác thực phân quyền chặt chẽ trước khi truy cập dữ liệu
+                  </span>
 
-              <div className="relative z-10 mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/75 pt-4">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <ShieldCheck className="h-4 w-4 text-[#2f6fed]" />
-                  Xác thực phân quyền chặt chẽ trước khi truy cập dữ liệu
-                </span>
-                <div className="flex items-center gap-2">
-                  <Link
-                    href="/faq"
-                    className="rounded-full bg-white/85 px-3.5 py-1.5 text-[11px] font-bold text-slate-700 shadow-sm hover:text-[#2f6fed]"
-                  >
-                    Xem FAQ 7 Giai đoạn
-                  </Link>
-                  <Link
-                    href="/verify"
-                    className="vnsg-cobalt-btn rounded-full px-3.5 py-1.5 text-[11px] font-bold"
-                  >
-                    Tra cứu QR
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <Link
+                      href="/faq"
+                      onClick={() => pulseStepTransition()}
+                      className="vnsg-glass-pill inline-flex items-center gap-2 rounded-full border border-[#d9b25f]/70 px-4 py-2 text-xs font-bold text-[#7a5010] transition hover:bg-white"
+                    >
+                      <HelpCircle className="h-4 w-4 text-[#c7932e]" />
+                      FAQ &amp; Hỏi đáp
+                    </Link>
+                    <Link
+                      href="/verify"
+                      onClick={() => pulseStepTransition()}
+                      className="vnsg-cobalt-btn inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold"
+                    >
+                      <QrCode className="h-4 w-4" />
+                      Tra cứu QR Chứng thư
+                    </Link>
+                  </div>
                 </div>
               </div>
             </div>
@@ -650,22 +642,20 @@ export default function AuthGatewayHomePage() {
 
                   <div>
                     <label className="mb-1 block text-xs font-bold text-slate-700">
-                      Vai trò phân quyền (RBAC) *
+                      Vai trò phân quyền *
                     </label>
-                    <div className="relative">
-                      <UserCheck className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2f6fed]" />
-                      <select
-                        value={regRole}
-                        onChange={(e) => setRegRole(e.target.value as VnsgSelfRegisterRole)}
-                        className="vnsg-glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-xs font-semibold text-slate-900"
-                      >
-                        {REGISTER_ROLES.map((r) => (
-                          <option key={r.value} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <SearchableSelect
+                      value={regRole}
+                      onChange={(val) => setRegRole(val as VnsgSelfRegisterRole)}
+                      leadingIcon={<UserCheck className="h-4 w-4 text-[#2f6fed]" />}
+                      searchPlaceholder="Tìm nhanh vai trò phân quyền..."
+                      options={REGISTER_ROLES.map((r) => ({
+                        value: r.value,
+                        label: r.label,
+                        description: r.desc,
+                      }))}
+                      buttonClassName="py-2.5"
+                    />
                     <p className="mt-1 text-[11px] text-slate-500">
                       {REGISTER_ROLES.find((r) => r.value === regRole)?.desc}
                     </p>
@@ -704,31 +694,51 @@ export default function AuthGatewayHomePage() {
                       <label className="mb-1 block text-xs font-bold text-slate-700">
                         Mật khẩu mạnh *
                       </label>
-                      <input
-                        type="password"
-                        required
-                        minLength={8}
-                        autoComplete="new-password"
-                        value={regPassword}
-                        onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="VD: DinhGia@2026"
-                        className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
-                      />
+                      <div className="relative">
+                        <input
+                          type={regShowPw ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          value={regPassword}
+                          onChange={(e) => setRegPassword(e.target.value)}
+                          placeholder="VD: DinhGia@2026"
+                          className="vnsg-glass-input w-full rounded-xl py-2.5 pl-3.5 pr-9 text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setRegShowPw((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                          aria-label="Hiện hoặc ẩn mật khẩu đăng ký"
+                        >
+                          {regShowPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-bold text-slate-700">
                         Nhập lại mật khẩu *
                       </label>
-                      <input
-                        type="password"
-                        required
-                        minLength={8}
-                        autoComplete="new-password"
-                        value={regConfirmPw}
-                        onChange={(e) => setRegConfirmPw(e.target.value)}
-                        placeholder="Xác nhận mật khẩu"
-                        className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
-                      />
+                      <div className="relative">
+                        <input
+                          type={regShowConfirmPw ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          value={regConfirmPw}
+                          onChange={(e) => setRegConfirmPw(e.target.value)}
+                          placeholder="Xác nhận mật khẩu"
+                          className="vnsg-glass-input w-full rounded-xl py-2.5 pl-3.5 pr-9 text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setRegShowConfirmPw((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                          aria-label="Hiện hoặc ẩn mật khẩu xác nhận"
+                        >
+                          {regShowConfirmPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -853,29 +863,49 @@ export default function AuthGatewayHomePage() {
                           <label className="mb-1 block text-xs font-bold text-slate-700">
                             Mật khẩu mới *
                           </label>
-                          <input
-                            type="password"
-                            required
-                            minLength={8}
-                            value={newPassword}
-                            onChange={(e) => setNewPassword(e.target.value)}
-                            placeholder="Ít nhất 8 ký tự, Hoa+Thường+Số"
-                            className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
-                          />
+                          <div className="relative">
+                            <input
+                              type={forgotShowPw ? 'text' : 'password'}
+                              required
+                              minLength={8}
+                              value={newPassword}
+                              onChange={(e) => setNewPassword(e.target.value)}
+                              placeholder="Ít nhất 8 ký tự, Hoa+Thường+Số"
+                              className="vnsg-glass-input w-full rounded-xl py-2.5 pl-3.5 pr-9 text-xs text-slate-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setForgotShowPw((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                              aria-label="Hiện hoặc ẩn mật khẩu mới"
+                            >
+                              {forgotShowPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
                         </div>
                         <div>
                           <label className="mb-1 block text-xs font-bold text-slate-700">
                             Xác nhận mật khẩu mới *
                           </label>
-                          <input
-                            type="password"
-                            required
-                            minLength={8}
-                            value={confirmNewPassword}
-                            onChange={(e) => setConfirmNewPassword(e.target.value)}
-                            placeholder="Nhập lại mật khẩu mới"
-                            className="vnsg-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
-                          />
+                          <div className="relative">
+                            <input
+                              type={forgotShowConfirmPw ? 'text' : 'password'}
+                              required
+                              minLength={8}
+                              value={confirmNewPassword}
+                              onChange={(e) => setConfirmNewPassword(e.target.value)}
+                              placeholder="Nhập lại mật khẩu mới"
+                              className="vnsg-glass-input w-full rounded-xl py-2.5 pl-3.5 pr-9 text-xs text-slate-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setForgotShowConfirmPw((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                              aria-label="Hiện hoặc ẩn xác nhận mật khẩu mới"
+                            >
+                              {forgotShowConfirmPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
                         </div>
                       </div>
 

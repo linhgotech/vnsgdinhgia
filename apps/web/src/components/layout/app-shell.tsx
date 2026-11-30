@@ -13,14 +13,17 @@ import {
   HelpCircle,
   LogOut,
   Search,
-  Bell,
   ShieldCheck,
+  Crown,
   Menu,
   X,
   Plus,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
+import { GoldenBellNotifications } from '@/components/ui/golden-bell-notifications';
 import { useRbac, useVnsgSessionStore } from '@/hooks/use-rbac';
+import { useUiTransitionStore } from '@/hooks/use-ui-transition';
+import { vnsgApiRequest } from '@/lib/api-client';
 
 interface AppShellProps {
   children: ReactNode;
@@ -32,12 +35,13 @@ interface AppShellProps {
 }
 
 const NAV_ITEMS = [
-  { href: '/dashboard', label: 'Tổng quan', icon: LayoutDashboard, authOnly: true },
-  { href: '/cases', label: 'Hồ sơ Thẩm định', icon: FolderKanban, authOnly: true },
-  { href: '/comparables', label: 'Tài sản so sánh & GIS', icon: MapPinned, authOnly: true },
-  { href: '/certificates', label: 'Chứng thư & Pháp chế', icon: Award, authOnly: true },
-  { href: '/verify', label: 'Tra cứu QR Chứng thư', icon: QrCode, authOnly: false },
-  { href: '/faq', label: 'FAQ & Quy chuẩn', icon: HelpCircle, authOnly: false },
+  { href: '/dashboard', label: 'Tổng quan', icon: LayoutDashboard, authOnly: true, rootOnly: false, moduleCode: 'MOD_DASHBOARD' },
+  { href: '/cases', label: 'Hồ sơ Thẩm định', icon: FolderKanban, authOnly: true, rootOnly: false, moduleCode: 'MOD_CASES_7STAGE' },
+  { href: '/comparables', label: 'Tài sản so sánh & GIS', icon: MapPinned, authOnly: true, rootOnly: false, moduleCode: 'MOD_COMP_GIS' },
+  { href: '/certificates', label: 'Chứng thư & Pháp chế', icon: Award, authOnly: true, rootOnly: false, moduleCode: 'MOD_CERT_GOVERNANCE' },
+  { href: '/root-admin', label: 'Quản trị Root Admin', icon: Crown, authOnly: true, rootOnly: true, moduleCode: '' },
+  { href: '/verify', label: 'Tra cứu QR Chứng thư', icon: QrCode, authOnly: false, rootOnly: false, moduleCode: 'MOD_QR_VERIFY' },
+  { href: '/faq', label: 'FAQ & Hỏi đáp', icon: HelpCircle, authOnly: false, rootOnly: false, moduleCode: 'MOD_FAQ_PORTAL' },
 ];
 
 export function AppShell({
@@ -50,15 +54,25 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, hydrated, canCreateCase } = useRbac();
+  const { user, hydrated, canCreateCase, isRootAdmin } = useRbac();
   const hydrateSession = useVnsgSessionStore((s) => s.hydrateSession);
   const logout = useVnsgSessionStore((s) => s.logout);
+  const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeModuleCodes, setActiveModuleCodes] = useState<string[] | null>(null);
 
   useEffect(() => {
     void hydrateSession();
   }, [hydrateSession]);
+
+  useEffect(() => {
+    vnsgApiRequest<Array<{ moduleCode: string; isEnabled: boolean }>>('/system-modules/active', {
+      authenticated: false,
+    })
+      .then((mods) => setActiveModuleCodes(mods.filter((m) => m.isEnabled).map((m) => m.moduleCode)))
+      .catch(() => setActiveModuleCodes(null));
+  }, [pathname]);
 
   useEffect(() => {
     if (requireAuth && hydrated && !user) {
@@ -87,7 +101,14 @@ export function AppShell({
     );
   }
 
-  const visibleNav = NAV_ITEMS.filter((item) => (!item.authOnly ? true : Boolean(user)));
+  const visibleNav = NAV_ITEMS.filter((item) => {
+    if (item.rootOnly) return isRootAdmin;
+    if (item.authOnly && !user) return false;
+    if (!isRootAdmin && activeModuleCodes && item.moduleCode && !activeModuleCodes.includes(item.moduleCode)) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen p-2.5 sm:p-4 lg:p-6">
@@ -109,18 +130,31 @@ export function AppShell({
                   <Link
                     key={item.href}
                     href={item.href}
+                    onClick={() => pulseStepTransition()}
                     className={`group relative flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-[13px] transition-all ${
                       active
-                        ? 'vnsg-glass-pill font-bold text-[#2f6fed]'
-                        : 'font-medium text-slate-600 hover:bg-white/55 hover:text-slate-900'
+                        ? item.rootOnly
+                          ? 'vnsg-slogan-badge font-extrabold'
+                          : 'vnsg-glass-pill font-bold text-[#2f6fed]'
+                        : item.rootOnly
+                          ? 'font-bold text-[#8f6015] hover:bg-amber-50/75'
+                          : 'font-medium text-slate-600 hover:bg-white/55 hover:text-slate-900'
                     }`}
                   >
                     {active && (
-                      <span className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-[#2f6fed]" />
+                      <span
+                        className={`absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full ${
+                          item.rootOnly ? 'bg-[#c58e24]' : 'bg-[#2f6fed]'
+                        }`}
+                      />
                     )}
                     <Icon
                       className={`h-[18px] w-[18px] ${
-                        active ? 'text-[#2f6fed]' : 'text-slate-400 group-hover:text-slate-700'
+                        item.rootOnly
+                          ? 'text-[#c58e24]'
+                          : active
+                            ? 'text-[#2f6fed]'
+                            : 'text-slate-400 group-hover:text-slate-700'
                       }`}
                     />
                     <span>{item.label}</span>
@@ -271,14 +305,7 @@ export function AppShell({
 
               {user && (
                 <>
-                  <Link
-                    href="/dashboard"
-                    className="vnsg-glass-pill relative hidden rounded-full p-2 text-slate-600 hover:text-[#2f6fed] sm:inline-flex"
-                    title="Thông báo SLA & Pháp lý"
-                  >
-                    <Bell className="h-4 w-4" />
-                    <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#b68d4c]" />
-                  </Link>
+                  <GoldenBellNotifications />
 
                   <div className="vnsg-glass-pill flex items-center gap-2.5 rounded-full py-1 pl-1.5 pr-3.5">
                     <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#d9be8b]/60 bg-white/25 p-0.5 backdrop-blur-md">

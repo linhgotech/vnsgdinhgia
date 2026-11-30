@@ -223,13 +223,13 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
     expect(Number(royaltyEval.sheet.concludedTotalValueVnd)).toBeGreaterThan(1_000_000_000);
   });
 
-  test('GovernanceService chặn leo thang đặc quyền SUPER_ADMIN, chặn tự khóa tài khoản và thu hồi phiên khi đổi vai trò', async () => {
+  test('GovernanceService thực thi chặt đặc quyền ROOT_ADMIN (toàn quyền CRUD) và giới hạn quản trị viên khác chỉ được vô hiệu hóa', async () => {
     const governanceService = new GovernanceService(
       mockPrisma as unknown as PrismaService,
       shield,
     );
 
-    // 1. DIRECTOR không được phép tạo tài khoản SUPER_ADMIN
+    // 1. DIRECTOR / SUPER_ADMIN KHÔNG được phép tạo tài khoản mới (chỉ ROOT_ADMIN được tạo)
     await expect(
       governanceService.createUser(
         tenantId,
@@ -238,19 +238,19 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
           fullName: 'Test Escalation',
           email: 'escalate@gmail.com',
           password: 'StrongPassword2026',
-          role: 'SUPER_ADMIN',
+          role: 'LICENSED_APPRAISER',
         },
       ),
     ).rejects.toMatchObject({
       status: 403,
-      response: { error: { code: 'PRIVILEGE_ESCALATION_BLOCKED' } },
+      response: { error: { code: 'ROOT_ADMIN_REQUIRED' } },
     });
 
-    // 2. DIRECTOR tạo thành công LICENSED_APPRAISER
+    // 2. ROOT_ADMIN tạo thành công tài khoản LICENSED_APPRAISER
     mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce(null);
     const created = await governanceService.createUser(
       tenantId,
-      { userId, role: 'DIRECTOR' },
+      { userId, role: 'ROOT_ADMIN' },
       {
         fullName: 'Trần Quốc Bảo',
         email: 'tdv.test@gmail.com',
@@ -261,27 +261,47 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
     expect(created.email).toBe('tdv.test@gmail.com');
     expect(created.role).toBe('LICENSED_APPRAISER');
 
-    // 3. Chặn tự khóa tài khoản đang đăng nhập
+    // 3. SUPER_ADMIN KHÔNG được đổi vai trò người khác (chỉ được vô hiệu hóa)
+    const staffId = '44444444-4444-4444-8444-444444444444';
     mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
-      id: userId,
-      email: 'director@gmail.com',
-      role: 'DIRECTOR',
+      id: staffId,
+      email: 'staff@gmail.com',
+      role: 'APPRAISER_STAFF',
       isActive: true,
     });
     await expect(
       governanceService.updateUser(
         tenantId,
-        { userId, role: 'DIRECTOR' },
-        userId,
+        { userId, role: 'SUPER_ADMIN' },
+        staffId,
+        { role: 'QC_MANAGER' },
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { error: { code: 'ROOT_ADMIN_REQUIRED' } },
+    });
+
+    // 4. SUPER_ADMIN KHÔNG được vô hiệu hóa ROOT_ADMIN
+    const rootTargetId = '55555555-5555-4555-8555-555555555555';
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
+      id: rootTargetId,
+      email: 'root@gmail.com',
+      role: 'ROOT_ADMIN',
+      isActive: true,
+    });
+    await expect(
+      governanceService.updateUser(
+        tenantId,
+        { userId, role: 'SUPER_ADMIN' },
+        rootTargetId,
         { isActive: false },
       ),
     ).rejects.toMatchObject({
-      status: 400,
-      response: { error: { code: 'SELF_LOCKOUT_PREVENTED' } },
+      status: 403,
+      response: { error: { code: 'ROOT_ADMIN_PROTECTED' } },
     });
 
-    // 4. Nâng/đổi vai trò người khác tự động thu hồi refreshTokenFamilyHash
-    const staffId = '44444444-4444-4444-8444-444444444444';
+    // 5. DIRECTOR / SUPER_ADMIN ĐƯỢC PHÉP vô hiệu hóa (isActive: false) nhân sự thường & tự thu hồi refresh token
     mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
       id: staffId,
       email: 'staff@gmail.com',
@@ -292,23 +312,42 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
       id: staffId,
       email: 'staff@gmail.com',
       fullName: 'Phạm Đức Anh',
-      role: 'QC_MANAGER',
-      isActive: true,
+      role: 'APPRAISER_STAFF',
+      isActive: false,
       mfaEnabled: false,
       lastLoginAt: null,
       createdAt: new Date(),
     });
-    const updated = await governanceService.updateUser(
+    const disabled = await governanceService.updateUser(
       tenantId,
       { userId, role: 'DIRECTOR' },
       staffId,
-      { role: 'QC_MANAGER' },
+      { isActive: false },
     );
-    expect(updated.role).toBe('QC_MANAGER');
+    expect(disabled.isActive).toBe(false);
     expect(mockPrisma.vnsgUser.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ refreshTokenFamilyHash: null }),
       }),
     );
+
+    // 6. ROOT_ADMIN ĐƯỢC PHÉP đổi vai trò & chặn tự khóa bản thân
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
+      id: userId,
+      email: 'root.self@gmail.com',
+      role: 'ROOT_ADMIN',
+      isActive: true,
+    });
+    await expect(
+      governanceService.updateUser(
+        tenantId,
+        { userId, role: 'ROOT_ADMIN' },
+        userId,
+        { isActive: false },
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { error: { code: 'SELF_LOCKOUT_PREVENTED' } },
+    });
   });
 });

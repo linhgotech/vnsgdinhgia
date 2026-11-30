@@ -25,6 +25,10 @@ import { GrowthController } from './growth/growth.controller';
 import { SeoService } from './seo/seo.service';
 import { SeoController } from './seo/seo.controller';
 import { HealthController } from './health/health.controller';
+import { NotificationsService } from './notifications/notifications.service';
+import { NotificationsController } from './notifications/notifications.controller';
+import { RootAdminService } from './root-admin/root-admin.service';
+import { RootAdminController } from './root-admin/root-admin.controller';
 
 @Module({
   controllers: [
@@ -37,6 +41,8 @@ import { HealthController } from './health/health.controller';
     CalculationsController,
     GovernanceController,
     CertificatesController,
+    NotificationsController,
+    RootAdminController,
     GrowthController,
     SeoController,
   ],
@@ -47,6 +53,8 @@ import { HealthController } from './health/health.controller';
       provide: APP_GUARD,
       useClass: AdaptiveSecurityGuard,
     },
+    NotificationsService,
+    RootAdminService,
     GmailMailerService,
     AuthService,
     StateMachineService,

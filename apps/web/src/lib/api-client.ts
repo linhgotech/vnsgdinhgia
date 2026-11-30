@@ -6,6 +6,26 @@ const API_BASE_URL =
 let inMemoryAccessToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 
+type ProgressHook = (phase: 'start' | 'end') => void;
+const progressHooks = new Set<ProgressHook>();
+
+export function registerApiProgressHook(hook: ProgressHook): () => void {
+  progressHooks.add(hook);
+  return () => {
+    progressHooks.delete(hook);
+  };
+}
+
+function notifyProgress(phase: 'start' | 'end') {
+  for (const fn of progressHooks) {
+    try {
+      fn(phase);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
 export function setVnsgAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
 }
@@ -101,25 +121,30 @@ export async function vnsgApiRequest<T>(
     });
   };
 
-  let res = await execute(inMemoryAccessToken);
+  notifyProgress('start');
+  try {
+    let res = await execute(inMemoryAccessToken);
 
-  if (res.status === 401 && authenticated) {
-    const refreshedToken = await silentRefreshAccessToken();
-    if (refreshedToken) {
-      res = await execute(refreshedToken);
+    if (res.status === 401 && authenticated) {
+      const refreshedToken = await silentRefreshAccessToken();
+      if (refreshedToken) {
+        res = await execute(refreshedToken);
+      }
     }
-  }
 
-  const envelope = (await res.json()) as VnsgApiEnvelope<T>;
-  if (!res.ok || !envelope.success || envelope.data === null) {
-    throw new VnsgApiError(
-      res.status,
-      envelope.error?.code ?? 'API_ERROR',
-      envelope.error?.message ?? 'Yêu cầu tới máy chủ VALUOS-VN thất bại.',
-      envelope.error?.legalRef,
-      envelope.error?.details,
-    );
-  }
+    const envelope = (await res.json()) as VnsgApiEnvelope<T>;
+    if (!res.ok || !envelope.success || envelope.data === null) {
+      throw new VnsgApiError(
+        res.status,
+        envelope.error?.code ?? 'API_ERROR',
+        envelope.error?.message ?? 'Yêu cầu tới máy chủ ĐỊNH GIÁ thất bại.',
+        envelope.error?.legalRef,
+        envelope.error?.details,
+      );
+    }
 
-  return envelope.data;
+    return envelope.data;
+  } finally {
+    notifyProgress('end');
+  }
 }

@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import type {
   CreateValuationCaseDto,
   SubmitFieldInspectionDto,
@@ -10,6 +10,7 @@ import { getChecklistTemplateForAsset, VNSG_LEGAL_THRESHOLDS } from '@valuos/val
 import { PrismaService } from '../common/prisma.service';
 import { VnsgDomainException } from '../common/envelope';
 import { VnsgShieldService } from '../shield/shield.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { StateMachineService } from './state-machine.service';
 
 @Injectable()
@@ -18,6 +19,7 @@ export class CasesService {
     private readonly prisma: PrismaService,
     private readonly shield: VnsgShieldService,
     private readonly stateMachine: StateMachineService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   public computeSlaState(slaDeadlineAt: Date, currentStage: string): VnsgSlaState {
@@ -116,6 +118,20 @@ export class CasesService {
         valuationDate: dto.valuationDate,
         checklistCount: createdCase.checklistItems.length,
       },
+    });
+
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles: ['CS_ADMIN', 'APPRAISER_STAFF', 'DIRECTOR', 'ROOT_ADMIN'],
+      targetUserIds: dto.assignedAppraiserId ? [dto.assignedAppraiserId] : undefined,
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId: createdCase.id,
+      category: 'CASE_CREATED',
+      severity: 'ACTION_REQUIRED',
+      title: `Hồ sơ mới ${caseCode} cần xử lý Checklist`,
+      message: `${dto.assetName} (${dto.clientName}) đã vượt qua XĐLI và sẵn sàng cho Stage 2.`,
+      targetUrl: `/cases/${createdCase.id}?tab=checklist`,
     });
 
     return createdCase;
@@ -240,6 +256,19 @@ export class CasesService {
       },
     });
 
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles: ['QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR', 'ROOT_ADMIN'],
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId: dto.caseId,
+      category: 'FIELD_SURVEY',
+      severity: geoWarning ? 'WARNING' : 'INFO',
+      title: `Biên bản khảo sát GPS mới — ${valuationCase.caseCode}`,
+      message: `Đã đồng bộ ${dto.photos.length} ảnh Watermark (người dẫn: ${dto.guideFullName}).`,
+      targetUrl: `/cases/${dto.caseId}?tab=survey`,
+    });
+
     return created;
   }
 
@@ -250,7 +279,7 @@ export class CasesService {
     actorRole: VnsgUserRole,
     payload: { targetStage: string; notes?: string; overrideJustification?: string },
   ) {
-    return this.stateMachine.transitionCaseStage({
+    const res = await this.stateMachine.transitionCaseStage({
       tenantId,
       caseId,
       targetStage: payload.targetStage as never,
@@ -259,6 +288,32 @@ export class CasesService {
       notes: payload.notes,
       overrideJustification: payload.overrideJustification,
     });
+
+    const stageRouting: Record<string, { roles: VnsgUserRole[]; tab: string; label: string }> = {
+      STAGE_2_CHECKLIST_OCR: { roles: ['CS_ADMIN', 'APPRAISER_STAFF', 'DIRECTOR'], tab: 'checklist', label: 'Stage 2 Checklist & OCR' },
+      STAGE_3_FIELD_SURVEY: { roles: ['APPRAISER_STAFF', 'LICENSED_APPRAISER'], tab: 'survey', label: 'Stage 3 Khảo sát PWA' },
+      STAGE_4_MARKET_COMPDB: { roles: ['APPRAISER_STAFF', 'QC_MANAGER'], tab: 'gis', label: 'Stage 4 TSSS & GIS' },
+      STAGE_5_CALCULATION_AUTODOC: { roles: ['APPRAISER_STAFF', 'LICENSED_APPRAISER'], tab: 'calc', label: 'Stage 5 Tính giá Decimal' },
+      STAGE_6_QA_SIGNING: { roles: ['QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR'], tab: 'qa', label: 'Stage 6 QA 3 Tầng & Ký số' },
+      STAGE_7_ARCHIVE_FLYWHEEL: { roles: ['CLIENT_BANK', 'DIRECTOR', 'CS_ADMIN'], tab: 'worm', label: 'Stage 7 Lưu trữ WORM 10Y' },
+    };
+    const nextMeta = stageRouting[payload.targetStage];
+    if (nextMeta) {
+      await this.notifications?.dispatch({
+        tenantId,
+        targetRoles: [...nextMeta.roles, 'ROOT_ADMIN'],
+        excludeUserId: actorUserId,
+        actorUserId,
+        caseId,
+        category: 'STAGE_TRANSITION',
+        severity: 'ACTION_REQUIRED',
+        title: `Hồ sơ ${res.valuationCase.caseCode} chuyển sang ${nextMeta.label}`,
+        message: `${res.valuationCase.assetName} đang chờ xử lý tại ${nextMeta.label}.`,
+        targetUrl: `/cases/${caseId}?tab=${nextMeta.tab}`,
+      });
+    }
+
+    return res;
   }
 
   public async getDashboardSummary(tenantId: string, actorUserId: string, actorRole: VnsgUserRole) {
@@ -515,7 +570,7 @@ export class CasesService {
 
     if (input.decision === 'RETURN_FOR_REVISION') {
       const targetStage = (input.returnToStage ?? 'STAGE_5_CALCULATION_AUTODOC') as never;
-      return this.stateMachine.transitionCaseStage({
+      const returned = await this.stateMachine.transitionCaseStage({
         tenantId,
         caseId,
         targetStage,
@@ -523,6 +578,20 @@ export class CasesService {
         actorRole,
         notes: `${input.comments}${input.findings.length > 0 ? ` | Lỗi cần sửa: ${input.findings.join('; ')}` : ''}`,
       });
+      await this.notifications?.dispatch({
+        tenantId,
+        targetRoles: ['APPRAISER_STAFF', 'CS_ADMIN', 'ROOT_ADMIN'],
+        targetUserIds: valuationCase.assignedAppraiserId ? [valuationCase.assignedAppraiserId] : undefined,
+        excludeUserId: actorUserId,
+        actorUserId,
+        caseId,
+        category: 'QA_RETURNED',
+        severity: 'WARNING',
+        title: `QA trả lại hồ sơ ${valuationCase.caseCode} cần chỉnh sửa`,
+        message: input.comments,
+        targetUrl: `/cases/${caseId}?tab=calc`,
+      });
+      return returned;
     }
 
     const log = await this.prisma.vnsgApprovalLog.create({
@@ -547,6 +616,19 @@ export class CasesService {
       action: 'QA_TIER2_APPROVED',
       actorUserId,
       payload: { caseId, actorRole, comments: input.comments },
+    });
+
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles: ['LICENSED_APPRAISER', 'DIRECTOR', 'ROOT_ADMIN'],
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId,
+      category: 'QA_APPROVED',
+      severity: 'SUCCESS',
+      title: `QA Tầng 2 đã duyệt ${valuationCase.caseCode} — Chờ ký số Tầng 3`,
+      message: `${valuationCase.assetName} sẵn sàng ký số phát hành Chứng thư QR.`,
+      targetUrl: `/cases/${caseId}?tab=qa`,
     });
 
     return { approvalLog: log, auditRecordHash: audit.recordHash };

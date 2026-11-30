@@ -1,18 +1,16 @@
 #!/usr/bin/env node
 /**
  * ============================================================================
- * ĐỊNH GIÁ — Toàn Trình: Multi-Role RBAC Supabase SQL Seed Generator
+ * ĐỊNH GIÁ — Tự Động Toàn Trình: Multi-Role RBAC + ROOT_ADMIN Supabase Seed Generator
  * ============================================================================
- * - Generates a 100% idempotent PostgreSQL seed script for Supabase SQL Editor
- *   creating Tenant `VNSG-DEFAULT`, ALL 7 RBAC accounts, 2 active MOF Appraiser
- *   Licenses (NĐ 78/2024/NĐ-CP), and 2 realistic sample valuation cases.
+ * - Generates a 100% idempotent PostgreSQL script for Supabase SQL Editor that:
+ *   1. Safely creates `vnsg_system_modules` & `vnsg_notifications` + RLS if missing
+ *   2. Seeds default 8 system business modules
+ *   3. Seeds Tenant `VNSG-DEFAULT`, 1 `ROOT_ADMIN` + 7 RBAC accounts (8 total)
+ *   4. Seeds 2 active MOF Appraiser Licenses (NĐ 78/2024) & 2 realistic cases
  * - Uses Node's built-in `crypto.scryptSync` ($scrypt$N=16384,r=8,p=1$...) so
  *   hashes verify identically on BOTH Render Node 22 and local Node 24 runtimes!
- * - Zero hardcoded passwords are stored in Git. Passwords are randomly generated
- *   per run (or supplied via `--password <pw>` / `SEED_DEFAULT_PASSWORD` env).
- *
- * Usage:
- *   node scripts/security/generate-rbac-seed-sql.mjs --out /path/to/seed.sql
+ * - Zero hardcoded passwords are stored in Git.
  * ============================================================================
  */
 import crypto from 'node:crypto';
@@ -58,13 +56,23 @@ function escapeSqlLiteral(val) {
 
 const RBAC_USER_DEFINITIONS = [
   {
+    key: 'root_admin',
+    roleTag: 'Root',
+    role: 'ROOT_ADMIN',
+    roleVi: 'Quản trị Tối cao (Root Admin)',
+    email: 'root.dinhgia@gmail.com',
+    fullName: 'Root Admin Hệ thống ĐỊNH GIÁ',
+    scopeVi:
+      'TOÀN QUYỀN CAO NHẤT: Thêm/Sửa/Xóa/Vô hiệu hóa Phân hệ, Nhật ký Audit Log, Kiến trúc Lõi & Quản trị toàn bộ User',
+  },
+  {
     key: 'super_admin',
     roleTag: 'Admin',
     role: 'SUPER_ADMIN',
     roleVi: 'Quản trị Hệ thống Cấp cao',
     email: 'admin.dinhgia@gmail.com',
     fullName: 'Quản trị Hệ thống ĐỊNH GIÁ',
-    scopeVi: 'Toàn quyền hệ thống, Quản lý User 7 cấp, VNSG-Shield, Đa tổ chức & Kiểm toán',
+    scopeVi: 'Giám sát vận hành đa tổ chức & Chỉ có quyền Vô hiệu hóa tài khoản nhân sự',
   },
   {
     key: 'director',
@@ -73,7 +81,7 @@ const RBAC_USER_DEFINITIONS = [
     roleVi: 'Giám đốc Doanh nghiệp TĐG',
     email: 'giamdoc.dinhgia@gmail.com',
     fullName: 'Nguyễn Hoàng Minh (Giám đốc TĐG)',
-    scopeVi: 'Ký số Tầng 3, Phát hành Chứng thư QR, Miễn trừ tài liệu, Quản lý Nhân sự & Pháp chế',
+    scopeVi: 'Ký số Tầng 3, Phát hành Chứng thư QR, Miễn trừ có điều kiện & Chỉ có quyền Vô hiệu hóa User',
   },
   {
     key: 'licensed_appraiser',
@@ -155,17 +163,115 @@ function buildSeedSql(tenantCode, seededAccounts) {
     .join('\n');
 
   return `-- ============================================================================
--- ĐỊNH GIÁ — Toàn Trình: SEED 7 CẤP TÀI KHOẢN RBAC + THẺ TĐV + HỒ SƠ MẪU
--- Chạy trực tiếp trên Supabase SQL Editor (Idempotent — an toàn chạy lại)
+-- ĐỊNH GIÁ — Tự Động Toàn Trình: NÂNG CẤP 2 BẢNG MỚI + SEED ROOT_ADMIN & 7 CẤP USER
+-- Chạy trực tiếp trên Supabase SQL Editor (Idempotent 100% — an toàn chạy lại)
 -- Tương thích 100% Node 22 (Render) & Node 24 (Local) nhờ chuẩn $scrypt$
 -- Generated at: ${new Date().toISOString()}
 -- ============================================================================
 
 SET search_path TO public, extensions;
 
+-- 0. Đảm bảo 2 bảng mới (vnsg_system_modules & vnsg_notifications) + RLS đã sẵn sàng
+CREATE TABLE IF NOT EXISTS public.vnsg_system_modules (
+  id UUID NOT NULL,
+  module_code VARCHAR(64) NOT NULL,
+  module_name VARCHAR(200) NOT NULL,
+  category VARCHAR(64) NOT NULL DEFAULT 'CORE_VALUATION',
+  route_path VARCHAR(200) NOT NULL,
+  description TEXT NOT NULL,
+  is_enabled BOOLEAN NOT NULL DEFAULT true,
+  is_core BOOLEAN NOT NULL DEFAULT false,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_by_user_id UUID,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP(3) NOT NULL,
+  CONSTRAINT vnsg_system_modules_pkey PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS vnsg_system_modules_module_code_key
+  ON public.vnsg_system_modules(module_code);
+CREATE INDEX IF NOT EXISTS vnsg_system_modules_cat_idx
+  ON public.vnsg_system_modules(category, is_enabled, sort_order);
+
+CREATE TABLE IF NOT EXISTS public.vnsg_notifications (
+  id UUID NOT NULL,
+  tenant_id UUID NOT NULL,
+  recipient_user_id UUID NOT NULL,
+  actor_user_id UUID,
+  case_id UUID,
+  category VARCHAR(40) NOT NULL DEFAULT 'WORKFLOW',
+  severity VARCHAR(24) NOT NULL DEFAULT 'ACTION_REQUIRED',
+  title VARCHAR(255) NOT NULL,
+  message TEXT NOT NULL,
+  target_url VARCHAR(500) NOT NULL,
+  is_read BOOLEAN NOT NULL DEFAULT false,
+  read_at TIMESTAMP(3),
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT vnsg_notifications_pkey PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS vnsg_notifications_inbox_idx
+  ON public.vnsg_notifications(tenant_id, recipient_user_id, is_read, created_at);
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vnsg_notifications_tenant_id_fkey') THEN
+    ALTER TABLE public.vnsg_notifications
+      ADD CONSTRAINT vnsg_notifications_tenant_id_fkey
+      FOREIGN KEY (tenant_id) REFERENCES public.vnsg_tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE;
+  END IF;
+END $$;
+
+ALTER TABLE public.vnsg_system_modules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_system_modules FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_notifications FORCE ROW LEVEL SECURITY;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vnsg_app_role') THEN
+    REVOKE ALL ON TABLE public.vnsg_system_modules FROM PUBLIC;
+    REVOKE ALL ON TABLE public.vnsg_notifications FROM PUBLIC;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vnsg_system_modules TO vnsg_app_role;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vnsg_notifications TO vnsg_app_role;
+  END IF;
+END $$;
+
+DROP POLICY IF EXISTS vnsg_rls_system_modules_read ON public.vnsg_system_modules;
+CREATE POLICY vnsg_rls_system_modules_read ON public.vnsg_system_modules
+  FOR SELECT
+  USING (is_enabled = true OR current_user = 'vnsg_app_role');
+
+DROP POLICY IF EXISTS vnsg_rls_system_modules_root_write ON public.vnsg_system_modules;
+CREATE POLICY vnsg_rls_system_modules_root_write ON public.vnsg_system_modules
+  FOR ALL
+  USING (current_user = 'vnsg_app_role')
+  WITH CHECK (current_user = 'vnsg_app_role');
+
+DROP POLICY IF EXISTS vnsg_rls_vnsg_notifications_isolation ON public.vnsg_notifications;
+CREATE POLICY vnsg_rls_vnsg_notifications_isolation ON public.vnsg_notifications
+  USING (
+    tenant_id = public.vnsg_current_tenant_uuid()
+    OR (current_user = 'vnsg_app_role' AND public.vnsg_current_tenant_uuid() IS NULL)
+  )
+  WITH CHECK (
+    tenant_id = public.vnsg_current_tenant_uuid()
+    OR (current_user = 'vnsg_app_role' AND public.vnsg_current_tenant_uuid() IS NULL)
+  );
+
+-- Seed 8 Phân hệ Nghiệp vụ mặc định
+INSERT INTO public.vnsg_system_modules (id, module_code, module_name, category, route_path, description, is_enabled, is_core, sort_order, created_at, updated_at)
+VALUES
+  (gen_random_uuid(), 'MOD_DASHBOARD', 'Tổng quan Điều hành & SLA', 'CORE_VALUATION', '/dashboard', 'Bảng điều khiển chỉ số KPI, biểu đồ 7 giai đoạn, 5 nhóm tài sản và hộp thư điểm nghẽn SLA.', true, true, 10, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_CASES_7STAGE', 'Hồ sơ Thẩm định 7 Giai đoạn', 'CORE_VALUATION', '/cases', 'Quản lý toàn trình từ Stage 1 tiếp nhận XĐLI đến Stage 7 lưu trữ WORM 10 năm.', true, true, 20, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_FIELD_PWA', 'Khảo sát Hiện trường Offline PWA', 'CORE_VALUATION', '/survey', 'Check-in GPS thực tế, đóng dấu Watermark SHA-256 ảnh hiện trường và chữ ký dẫn khảo sát.', true, false, 30, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_COMP_GIS', 'Kho Tài sản So sánh & Bản đồ GIS', 'CORE_VALUATION', '/comparables', 'Truy vấn bán kính PostGIS và quản lý chứng cứ tối thiểu 03 TSSS chuẩn TT 31/2024.', true, false, 40, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_CALC_DECIMAL', 'Bảng tính No-Excel 4 Phương pháp Decimal', 'CORE_VALUATION', '/cases', 'Động cơ tính giá chính xác tuyệt đối theo TT 32, 36, 37, 42/2024 và cảnh báo ngưỡng tự động.', true, true, 50, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_CERT_GOVERNANCE', 'Chứng thư WORM, Pháp chế & Nhân sự', 'GOVERNANCE', '/certificates', 'Ký số Chứng thư QR Ed25519, Thẻ TĐV NĐ 78, Danh sách XĐLI Luật Giá 16/2023 và Phân quyền User.', true, true, 60, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_QR_VERIFY', 'Cổng Tra cứu QR Chứng thư Công khai', 'PUBLIC_PORTAL', '/verify', 'Xác thực chữ ký số Ed25519 Chứng thư thẩm định giá trong 3 giây cho Ngân hàng & Đối tác.', true, false, 70, NOW(), NOW()),
+  (gen_random_uuid(), 'MOD_FAQ_PORTAL', 'Cổng Câu hỏi Thường gặp (FAQ)', 'PUBLIC_PORTAL', '/faq', 'Giải đáp chuẩn mực pháp lý và hướng dẫn sử dụng hệ thống cho người dùng.', true, false, 80, NOW(), NOW())
+ON CONFLICT (module_code) DO NOTHING;
+
 DO $$
 DECLARE
   v_tenant_id uuid;
+  v_root_admin_id uuid;
   v_super_admin_id uuid;
   v_director_id uuid;
   v_licensed_appraiser_id uuid;
@@ -192,7 +298,7 @@ BEGIN
     VALUES (
       gen_random_uuid(),
       '${escapeSqlLiteral(tenantCode)}',
-      'Công ty TNHH Thẩm định giá ĐỊNH GIÁ Toàn Trình',
+      'Công ty TNHH Thẩm định giá ĐỊNH GIÁ Tự Động Toàn Trình',
       '0318889999',
       '268/TĐG-BTC',
       'ENTERPRISE',
@@ -210,7 +316,7 @@ BEGIN
     RETURNING id INTO v_tenant_id;
   END IF;
 
-  -- 2. Khởi tạo đầy đủ 7 cấp Tài khoản phân quyền RBAC
+  -- 2. Khởi tạo ROOT_ADMIN + 7 cấp Tài khoản phân quyền (8 tài khoản)
 ${userUpserts}
 
   -- 3. Cấp 02 Thẻ Thẩm định viên hành nghề còn hiệu lực (NĐ 78/2024/NĐ-CP)
@@ -234,7 +340,7 @@ ${userUpserts}
     valid_to = EXCLUDED.valid_to,
     updated_at = NOW();
 
-  -- 4. Khởi tạo 02 Hồ sơ Thẩm định mẫu để kiểm thử quy trình 7 Giai đoạn ngay lập tức
+  -- 4. Khởi tạo 02 Hồ sơ Thẩm định mẫu để kiểm thử toàn trình 7 Giai đoạn
   INSERT INTO public.vnsg_valuation_cases (
     id, tenant_id, case_code, asset_class, asset_name, valuation_purpose,
     valuation_date, current_stage, sla_deadline_at, client_name,
@@ -352,9 +458,9 @@ ${userUpserts}
   END IF;
 END $$;
 
--- Kiểm tra kết quả 7 cấp tài khoản RBAC vừa khởi tạo:
+-- Kiểm tra kết quả ROOT_ADMIN + 7 cấp tài khoản RBAC vừa khởi tạo:
 SELECT
-  u.role AS "Vai trò RBAC",
+  u.role AS "Vai trò phân quyền",
   u.email AS "Gmail Đăng nhập",
   u.full_name AS "Họ và tên",
   u.is_active AS "Hoạt động",
@@ -363,6 +469,7 @@ FROM public.vnsg_users u
 JOIN public.vnsg_tenants t ON t.id = u.tenant_id
 WHERE t.code = '${escapeSqlLiteral(tenantCode)}'
 ORDER BY CASE u.role
+  WHEN 'ROOT_ADMIN' THEN 0
   WHEN 'SUPER_ADMIN' THEN 1
   WHEN 'DIRECTOR' THEN 2
   WHEN 'LICENSED_APPRAISER' THEN 3

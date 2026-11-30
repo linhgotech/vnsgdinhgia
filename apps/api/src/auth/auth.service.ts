@@ -26,6 +26,8 @@ export interface RolePermissionMatrix {
   canApproveQaTier2: boolean;
   canIssueCertificate: boolean;
   canManageLicensesAndConflicts: boolean;
+  canManageRootSystem: boolean;
+  canDisableUsersOnly: boolean;
   roleLabelVi: string;
   dashboardSubtitle: string;
 }
@@ -50,11 +52,16 @@ export interface AuthTokenPair {
 }
 
 export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
-  const isSuper = role === 'SUPER_ADMIN';
+  const isRoot = role === 'ROOT_ADMIN';
+  const isSuper = isRoot || role === 'SUPER_ADMIN';
   const labels: Record<VnsgUserRole, { label: string; subtitle: string }> = {
+    ROOT_ADMIN: {
+      label: 'Quản trị Tối cao (Root Admin)',
+      subtitle: 'Toàn quyền cao nhất: Thêm/Sửa/Xóa/Vô hiệu hóa Phân hệ, Nhật ký Audit Log, Kiến trúc Lõi & Quản trị User toàn hệ thống.',
+    },
     SUPER_ADMIN: {
       label: 'Quản trị Hệ thống Cấp cao',
-      subtitle: 'Toàn quyền quản trị bảo mật VNSG-Shield, đa doanh nghiệp và kiểm toán.',
+      subtitle: 'Giám sát vận hành đa tổ chức, bảo mật và chỉ có quyền vô hiệu hóa tài khoản.',
     },
     DIRECTOR: {
       label: 'Giám đốc Doanh nghiệp TĐG',
@@ -93,6 +100,8 @@ export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
     canApproveQaTier2: isSuper || ['QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
     canIssueCertificate: isSuper || ['LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
     canManageLicensesAndConflicts: isSuper || ['DIRECTOR', 'QC_MANAGER'].includes(role),
+    canManageRootSystem: isRoot,
+    canDisableUsersOnly: !isRoot && (role === 'SUPER_ADMIN' || role === 'DIRECTOR'),
     roleLabelVi: labels[role].label,
     dashboardSubtitle: labels[role].subtitle,
   };

@@ -45,6 +45,7 @@ model VnsgTenant {
   securityEvents        VnsgSecurityEvent[]
   keyVersions           VnsgKeyVersion[]
   knowledgeChunks       VnsgKnowledgeChunk[]
+  notifications         VnsgNotification[]
 
   @@index([isActive, planTier], map: "vnsg_tenants_active_plan_idx")
   @@map("vnsg_tenants")
@@ -535,4 +536,45 @@ model VnsgAuthOtp {
 
   @@index([email, purpose, expiresAt], map: "vnsg_auth_otps_email_purpose_idx")
   @@map("vnsg_auth_otps")
+}
+
+// 22. vnsg_system_modules — Quản trị Phân hệ & Chức năng nghiệp vụ toàn hệ thống (ROOT_ADMIN)
+model VnsgSystemModule {
+  id              String   @id @default(uuid()) @db.Uuid
+  moduleCode      String   @unique @map("module_code") @db.VarChar(64)
+  moduleName      String   @map("module_name") @db.VarChar(200)
+  category        String   @default("CORE_VALUATION") @db.VarChar(64)
+  routePath       String   @map("route_path") @db.VarChar(200)
+  description     String   @db.Text
+  isEnabled       Boolean  @default(true) @map("is_enabled")
+  isCore          Boolean  @default(false) @map("is_core")
+  sortOrder       Int      @default(0) @map("sort_order")
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([category, isEnabled, sortOrder], map: "vnsg_system_modules_cat_idx")
+  @@map("vnsg_system_modules")
+}
+
+// 23. vnsg_notifications — Chuông Vàng Thông báo Tác vụ & Điều hướng Hồ sơ theo cấp User
+model VnsgNotification {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  recipientUserId String    @map("recipient_user_id") @db.Uuid
+  actorUserId     String?   @map("actor_user_id") @db.Uuid
+  caseId          String?   @map("case_id") @db.Uuid
+  category        String    @default("WORKFLOW") @db.VarChar(40)
+  severity        String    @default("ACTION_REQUIRED") @db.VarChar(24)
+  title           String    @db.VarChar(255)
+  message         String    @db.Text
+  targetUrl       String    @map("target_url") @db.VarChar(500)
+  isRead          Boolean   @default(false) @map("is_read")
+  readAt          DateTime? @map("read_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  tenant VnsgTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, recipientUserId, isRead, createdAt], map: "vnsg_notifications_inbox_idx")
+  @@map("vnsg_notifications")
 }

@@ -1,9 +1,10 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import type { CreateComparableAssetDto } from '@valuos/shared-types';
 import { PrismaService } from '../common/prisma.service';
 import { VnsgDomainException } from '../common/envelope';
 import { VnsgShieldService } from '../shield/shield.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export interface NearbyComparableRow {
   id: string;
@@ -24,6 +25,7 @@ export class ComparablesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly shield: VnsgShieldService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   public async createComparable(
@@ -91,6 +93,19 @@ export class ComparablesService {
         unitPriceVnd: unitPrice.toFixed(4),
         sourceType: dto.sourceType,
       },
+    });
+
+    await this.notifications?.dispatch({
+      tenantId,
+      targetRoles: ['QC_MANAGER', 'LICENSED_APPRAISER', 'ROOT_ADMIN'],
+      excludeUserId: actorUserId,
+      actorUserId,
+      caseId: dto.caseId,
+      category: 'COMPARABLE_ADDED',
+      severity: 'INFO',
+      title: `Đã thêm TSSS có chứng cứ TT 31: ${dto.title}`,
+      message: `Đơn giá ${Number(unitPrice.toFixed(0)).toLocaleString('vi-VN')} VNĐ — ${dto.addressText}`,
+      targetUrl: `/cases/${dto.caseId}?tab=gis`,
     });
 
     return created;

@@ -14,6 +14,8 @@ export interface RolePermissionMatrix {
   canApproveQaTier2: boolean;
   canIssueCertificate: boolean;
   canManageLicensesAndConflicts: boolean;
+  canManageRootSystem?: boolean;
+  canDisableUsersOnly?: boolean;
   roleLabelVi: string;
   dashboardSubtitle: string;
 }
@@ -162,8 +164,13 @@ export function useRbac() {
   const user = useVnsgSessionStore((s) => s.user);
   const hydrated = useVnsgSessionStore((s) => s.hydrated);
 
+  const isRootAdmin = user?.role === 'ROOT_ADMIN';
+
   const hasRole = (...roles: VnsgUserRole[]): boolean => {
     if (!user) return false;
+    if (user.role === 'ROOT_ADMIN') return true;
+    const rootOnly = roles.length === 1 && roles[0] === 'ROOT_ADMIN';
+    if (rootOnly) return false;
     if (user.role === 'SUPER_ADMIN') return true;
     return roles.includes(user.role);
   };
@@ -182,6 +189,8 @@ export function useRbac() {
   const canEvaluateCalculation = hasRole('APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR');
   const canManageGovernance = hasRole('QC_MANAGER', 'DIRECTOR');
   const canManageUsers = hasRole('DIRECTOR');
+  const canFullCrudUsers = isRootAdmin;
+  const canDisableUsersOnly = !isRootAdmin && (user?.role === 'SUPER_ADMIN' || user?.role === 'DIRECTOR');
   const canApproveTier2 = (assignedAppraiserId?: string | null): boolean => {
     if (!user) return false;
     if (!hasRole('QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')) return false;
@@ -196,6 +205,7 @@ export function useRbac() {
   return {
     user,
     hydrated,
+    isRootAdmin,
     hasRole,
     canCreateCase,
     canWaiveChecklist,
@@ -205,6 +215,8 @@ export function useRbac() {
     canEvaluateCalculation,
     canManageGovernance,
     canManageUsers,
+    canFullCrudUsers,
+    canDisableUsersOnly,
     canApproveTier2,
     canSignCertificate,
   };

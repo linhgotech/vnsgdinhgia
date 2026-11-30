@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpStatus,
   Param,
@@ -39,7 +40,7 @@ export class GovernanceController {
   }
 
   @Post('users')
-  @VnsgRoles('DIRECTOR', 'SUPER_ADMIN')
+  @VnsgRoles('ROOT_ADMIN')
   public async createUser(@Req() req: VnsgAuthenticatedRequest, @Body() rawBody: unknown) {
     const parsed = AdminCreateUserSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -60,7 +61,7 @@ export class GovernanceController {
   }
 
   @Patch('users/:userId')
-  @VnsgRoles('DIRECTOR', 'SUPER_ADMIN')
+  @VnsgRoles('DIRECTOR', 'SUPER_ADMIN', 'ROOT_ADMIN')
   public async updateUser(
     @Req() req: VnsgAuthenticatedRequest,
     @Param('userId') userId: string,
@@ -88,6 +89,29 @@ export class GovernanceController {
         { userId: user.userId, role: user.role },
         userId,
         parsed.data,
+      ),
+    );
+  }
+
+  @Delete('users/:userId')
+  @VnsgRoles('ROOT_ADMIN')
+  public async deleteUser(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Param('userId') userId: string,
+  ) {
+    if (!UUID_REGEX.test(userId)) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_USER_ID',
+        'Mã định danh tài khoản không đúng chuẩn UUID.',
+      );
+    }
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.governanceService.deleteUser(
+        user.tenantId,
+        { userId: user.userId, role: user.role },
+        userId,
       ),
     );
   }
