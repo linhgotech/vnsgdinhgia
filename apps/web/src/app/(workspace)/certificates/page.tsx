@@ -20,6 +20,9 @@ import {
   EyeOff,
   Search,
   Crown,
+  Copy,
+  Check,
+  Building2,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -84,6 +87,7 @@ const ALL_RBAC_ROLES: Array<{ value: VnsgUserRole; label: string; badge: string 
   { value: 'ROOT_ADMIN', label: 'Quản trị Tối cao (ROOT_ADMIN)', badge: 'bg-gradient-to-r from-[#7a5010] to-[#c58e24] text-white' },
   { value: 'SUPER_ADMIN', label: 'Quản trị Hệ thống (SUPER_ADMIN)', badge: 'bg-slate-900 text-amber-300' },
   { value: 'DIRECTOR', label: 'Giám đốc Doanh nghiệp TĐG (DIRECTOR)', badge: 'bg-amber-100 text-amber-900' },
+  { value: 'DEPUTY_DIRECTOR', label: 'Phó Giám đốc Doanh nghiệp TĐG (DEPUTY_DIRECTOR)', badge: 'bg-amber-50 text-amber-800' },
   { value: 'LICENSED_APPRAISER', label: 'Thẩm định viên Thẻ BTC (LICENSED_APPRAISER)', badge: 'bg-blue-100 text-blue-800' },
   { value: 'QC_MANAGER', label: 'Trưởng phòng QA/QC (QC_MANAGER)', badge: 'bg-violet-100 text-violet-800' },
   { value: 'APPRAISER_STAFF', label: 'Chuyên viên Thẩm định (APPRAISER_STAFF)', badge: 'bg-sky-100 text-sky-800' },
@@ -91,13 +95,20 @@ const ALL_RBAC_ROLES: Array<{ value: VnsgUserRole; label: string; badge: string 
   { value: 'CLIENT_BANK', label: 'Đối tác Ngân hàng / KH (CLIENT_BANK)', badge: 'bg-slate-100 text-slate-700' },
 ];
 
+const OWNER_CREATABLE_ROLES = ALL_RBAC_ROLES.filter((r) =>
+  ['DEPUTY_DIRECTOR', 'LICENSED_APPRAISER', 'QC_MANAGER', 'APPRAISER_STAFF', 'CS_ADMIN', 'CLIENT_BANK'].includes(
+    r.value,
+  ),
+);
+
 export default function CertificatesAndGovernancePage() {
   const {
     user,
     isRootAdmin,
+    isSuperAdmin,
     canManageGovernance,
     canManageUsers,
-    canFullCrudUsers,
+    canCreateOrgUsers,
     canDisableUsersOnly,
     hasRole,
   } = useRbac();
@@ -119,13 +130,21 @@ export default function CertificatesAndGovernancePage() {
   const [userRoleFilter, setUserRoleFilter] = useState('ALL');
   const [userStatusFilter, setUserStatusFilter] = useState('ALL');
 
-  // New User RBAC form (ROOT_ADMIN ONLY)
+  // New User RBAC form (ROOT_ADMIN + DIRECTOR/DEPUTY_DIRECTOR for own org)
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserRole, setNewUserRole] = useState<VnsgUserRole>('APPRAISER_STAFF');
   const [newUserPassword, setNewUserPassword] = useState('');
   const [showNewUserPw, setShowNewUserPw] = useState(false);
   const [userBusyId, setUserBusyId] = useState<string | null>(null);
+  const [lastCreatedCreds, setLastCreatedCreds] = useState<{
+    fullName: string;
+    email: string;
+    password: string;
+    role: string;
+    tenantCode: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
 
   // New MOF License form
   const [licNumber, setLicNumber] = useState('');
@@ -163,7 +182,13 @@ export default function CertificatesAndGovernancePage() {
   useEffect(() => {
     if (!user) return;
     void loadAll();
-  }, [user, loadAll]);
+    if (typeof window !== 'undefined') {
+      const requestedTab = new URLSearchParams(window.location.search).get('tab');
+      if (requestedTab === 'users' && canManageUsers) {
+        setTab('users');
+      }
+    }
+  }, [user, loadAll, canManageUsers]);
 
   const filteredCerts = useMemo(() => {
     const q = certSearch.trim().toLowerCase();
@@ -218,23 +243,34 @@ export default function CertificatesAndGovernancePage() {
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
+    setLastCreatedCreds(null);
     setUserBusyId('CREATE');
     try {
+      const cleanedEmail = newUserEmail.trim().toLowerCase();
+      const createdName = newUserName.trim();
+      const createdPassword = newUserPassword;
       await vnsgApiRequest('/governance/users', {
         method: 'POST',
         body: {
-          fullName: newUserName.trim(),
-          email: newUserEmail.trim().toLowerCase(),
+          fullName: createdName,
+          email: cleanedEmail,
           role: newUserRole,
-          password: newUserPassword,
+          password: createdPassword,
         },
+      });
+      setLastCreatedCreds({
+        fullName: createdName,
+        email: cleanedEmail,
+        password: createdPassword,
+        role: ALL_RBAC_ROLES.find((r) => r.value === newUserRole)?.label ?? newUserRole,
+        tenantCode: user?.tenantCode ?? '',
       });
       setNewUserName('');
       setNewUserEmail('');
       setNewUserPassword('');
       setBanner({
         type: 'success',
-        text: 'Root Admin đã cấp tài khoản phân quyền mới thành công và ghi nhận chuỗi kiểm toán SHA-256!',
+        text: `Đã tạo tài khoản thành công cho tổ chức ${user?.tenantCode ?? ''}! Hãy gửi Mã tổ chức & thông tin đăng nhập cho nhân sự.`,
       });
       await loadAll();
     } catch (err) {
@@ -244,6 +280,26 @@ export default function CertificatesAndGovernancePage() {
       });
     } finally {
       setUserBusyId(null);
+    }
+  }
+
+  async function handleCopyCreatedCreds() {
+    if (!lastCreatedCreds) return;
+    const text = [
+      `THÔNG TIN ĐĂNG NHẬP HỆ THỐNG ĐỊNH GIÁ TỰ ĐỘNG TOÀN TRÌNH`,
+      `- Tổ chức: ${user?.tenantName ?? ''}`,
+      `- Mã tổ chức: ${lastCreatedCreds.tenantCode}`,
+      `- Họ tên: ${lastCreatedCreds.fullName}`,
+      `- Vai trò phân quyền: ${lastCreatedCreds.role}`,
+      `- Gmail đăng nhập: ${lastCreatedCreds.email}`,
+      `- Mật khẩu khởi tạo: ${lastCreatedCreds.password}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCreds(true);
+      window.setTimeout(() => setCopiedCreds(false), 1800);
+    } catch {
+      // ignore clipboard errors
     }
   }
 
@@ -653,22 +709,57 @@ export default function CertificatesAndGovernancePage() {
           </div>
         )}
 
-        {/* TAB 4: USER MANAGEMENT (ROOT_ADMIN = FULL CRUD; OTHER ADMINS = DISABLE ONLY) */}
+        {/* TAB 4: USER MANAGEMENT (ROOT_ADMIN = FULL CRUD; ORG OWNERS = CREATE STAFF & DISABLE; SUPER_ADMIN = DISABLE ONLY) */}
         {tab === 'users' && canManageUsers && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {canFullCrudUsers ? (
+            {canCreateOrgUsers ? (
               <form
                 onSubmit={(e) => void handleCreateUser(e)}
                 className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-5"
               >
                 <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                  <Crown className="h-4 w-4 text-[#c58e24]" />
-                  Cấp Tài khoản Mới (Đặc quyền Root Admin)
+                  {isRootAdmin ? (
+                    <Crown className="h-4 w-4 text-[#c58e24]" />
+                  ) : (
+                    <UserPlus className="h-4 w-4 text-[#2f6fed]" />
+                  )}
+                  {isRootAdmin
+                    ? 'Cấp Tài khoản Mới (Đặc quyền Root Admin)'
+                    : 'Tạo Tài khoản Nhân sự thuộc Tổ chức'}
                 </h2>
-                <p className="text-[11px] text-slate-500">
-                  Chỉ Root Admin có toàn quyền thêm, sửa, kích hoạt lại hoặc xóa tài khoản. Các quản
-                  trị viên khác chỉ có quyền vô hiệu hóa.
-                </p>
+                <div className="flex items-center justify-between rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px]">
+                  <span className="flex items-center gap-1.5 font-semibold text-amber-900">
+                    <Building2 className="h-3.5 w-3.5 text-[#c58e24]" />
+                    Mã tổ chức cấp cho nhân viên:
+                  </span>
+                  <span className="font-mono font-black text-[#2f6fed]">{user?.tenantCode}</span>
+                </div>
+
+                {lastCreatedCreds && (
+                  <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-emerald-800">
+                        Thông tin bàn giao cho nhân sự:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCreatedCreds()}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-800"
+                      >
+                        {copiedCreds ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        {copiedCreds ? 'Đã chép' : 'Sao chép'}
+                      </button>
+                    </div>
+                    <div className="rounded-xl bg-white/90 p-2 font-mono text-[11px] text-slate-800">
+                      <div>
+                        Mã tổ chức: <strong className="text-[#2f6fed]">{lastCreatedCreds.tenantCode}</strong>
+                      </div>
+                      <div>Gmail: <strong>{lastCreatedCreds.email}</strong></div>
+                      <div>Mật khẩu: <strong>{lastCreatedCreds.password}</strong></div>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="text-xs font-bold text-slate-700">Họ và tên *</label>
                   <input
@@ -697,7 +788,10 @@ export default function CertificatesAndGovernancePage() {
                     value={newUserRole}
                     onChange={(val) => setNewUserRole(val as VnsgUserRole)}
                     searchPlaceholder="Tìm nhanh vai trò..."
-                    options={ALL_RBAC_ROLES.map((r) => ({ value: r.value, label: r.label }))}
+                    options={(isRootAdmin ? ALL_RBAC_ROLES : OWNER_CREATABLE_ROLES).map((r) => ({
+                      value: r.value,
+                      label: r.label,
+                    }))}
                   />
                 </div>
                 <div>
@@ -734,23 +828,31 @@ export default function CertificatesAndGovernancePage() {
                 </button>
               </form>
             ) : (
-              <div className="vnsg-glass-card flex flex-col justify-center rounded-[24px] border border-amber-200 bg-amber-50/70 p-6 text-xs lg:col-span-4">
-                <ShieldAlert className="mb-2 h-6 w-6 text-amber-700" />
+              <div className="vnsg-glass-card flex flex-col justify-center space-y-3 rounded-[24px] border border-amber-200 bg-amber-50/70 p-6 text-xs lg:col-span-4">
+                <ShieldAlert className="h-6 w-6 text-amber-700" />
                 <h2 className="text-sm font-extrabold text-amber-950">
-                  Phạm vi Quyền Quản trị viên ({user?.role})
+                  Phạm vi Quyền Giám sát ({user?.role})
                 </h2>
-                <p className="mt-1.5 leading-relaxed text-amber-900">
-                  Theo chính sách bảo mật hệ thống, chỉ <strong>Root Admin</strong> mới có quyền
-                  thêm mới, đổi vai trò, kích hoạt lại hoặc xóa tài khoản. Quản trị viên hiện tại{' '}
-                  <strong>chỉ có quyền vô hiệu hóa</strong> các tài khoản nhân sự khi cần thu hồi
-                  quyền truy cập khẩn cấp.
+                <p className="leading-relaxed text-amber-900">
+                  Tài khoản <strong>SUPER_ADMIN</strong> có quyền xem toàn bộ các tổ chức, thành
+                  viên và hồ sơ trên toàn hệ thống và <strong>vô hiệu hóa</strong> khi cần thiết
+                  (không có quyền tạo mới, kích hoạt lại hoặc xóa).
                 </p>
+                {isSuperAdmin && (
+                  <Link
+                    href="/organizations"
+                    className="vnsg-cobalt-btn inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                  >
+                    <Building2 className="h-3.5 w-3.5" />
+                    Mở Quản trị Toàn Tổ chức ➔
+                  </Link>
+                )}
               </div>
             )}
 
             <div
               className={`vnsg-glass-card space-y-3 rounded-[24px] p-5 ${
-                canFullCrudUsers ? 'lg:col-span-7' : 'lg:col-span-8'
+                canCreateOrgUsers ? 'lg:col-span-7' : 'lg:col-span-8'
               }`}
             >
               <div className="flex flex-wrap items-center gap-2">

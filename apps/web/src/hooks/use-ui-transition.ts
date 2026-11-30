@@ -6,6 +6,8 @@ export interface SplashTriggerOptions {
   durationMs?: number;
   noticeText?: string;
   noticeTone?: 'gold' | 'success';
+  /** Đường dẫn đích cần chờ route chuyển xong phía sau overlay rồi mới tắt splash (chống chớp 100%) */
+  waitForPath?: string;
   onComplete?: () => void;
 }
 
@@ -16,6 +18,7 @@ interface UiTransitionState {
   splashDurationMs: number;
   splashNoticeText: string | null;
   splashNoticeTone: 'gold' | 'success';
+  splashWaitForPath: string | null;
   splashOnComplete: (() => void) | null;
   triggerSplash: (opts?: SplashTriggerOptions) => void;
   closeSplash: () => void;
@@ -34,6 +37,7 @@ export const useUiTransitionStore = create<UiTransitionState>((set, get) => ({
   splashDurationMs: 2500,
   splashNoticeText: null,
   splashNoticeTone: 'gold',
+  splashWaitForPath: null,
   splashOnComplete: null,
 
   triggerSplash: (opts) =>
@@ -43,6 +47,7 @@ export const useUiTransitionStore = create<UiTransitionState>((set, get) => ({
       splashDurationMs: opts?.durationMs ?? 2500,
       splashNoticeText: opts?.noticeText ?? null,
       splashNoticeTone: opts?.noticeTone ?? 'gold',
+      splashWaitForPath: opts?.waitForPath ?? null,
       splashOnComplete: opts?.onComplete ?? null,
     })),
 
@@ -51,6 +56,7 @@ export const useUiTransitionStore = create<UiTransitionState>((set, get) => ({
     set({
       splashOpen: false,
       splashNoticeText: null,
+      splashWaitForPath: null,
       splashOnComplete: null,
     });
     if (cb) {

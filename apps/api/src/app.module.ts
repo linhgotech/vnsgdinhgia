@@ -7,6 +7,7 @@ import { VnsgShieldController } from './shield/shield.controller';
 import { AuthService } from './auth/auth.service';
 import { AuthController } from './auth/auth.controller';
 import { GmailMailerService } from './auth/gmail-mailer.service';
+import { TaxCodeLookupService } from './auth/tax-code-lookup.service';
 import { StateMachineService } from './cases/state-machine.service';
 import { CasesService } from './cases/cases.service';
 import { CasesController } from './cases/cases.controller';
@@ -56,6 +57,7 @@ import { RootAdminController } from './root-admin/root-admin.controller';
     NotificationsService,
     RootAdminService,
     GmailMailerService,
+    TaxCodeLookupService,
     AuthService,
     StateMachineService,
     CasesService,

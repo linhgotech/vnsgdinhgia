@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { CheckCircle2, Sparkles } from 'lucide-react';
@@ -8,36 +8,42 @@ import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import { registerApiProgressHook } from '@/lib/api-client';
 
 /**
- * Màn hình khởi động & chuyển phiên chuyên nghiệp:
+ * Màn hình khởi động & chuyển phiên chuyên nghiệp (Zero-Flash):
  * - Logo Rồng Vàng tỏa hào quang ánh kim
  * - Thanh progress bar chạy mượt mà đúng 2.5 giây
- * - Text ĐỊNH GIÁ vàng đồng + slogan Tự Động Toàn Trình trong khung nổi bật bên dưới
+ * - Nếu có waitForPath (VD: /dashboard), chỉ fade-out SAU KHI /dashboard đã mount xong phía dưới
+ *   nên tuyệt đối không bao giờ bị chớp lại màn hình đăng nhập!
  */
 export function DragonSplashOverlay() {
+  const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
   const splashOpen = useUiTransitionStore((s) => s.splashOpen);
   const splashKey = useUiTransitionStore((s) => s.splashKey);
   const splashDurationMs = useUiTransitionStore((s) => s.splashDurationMs);
   const splashNoticeText = useUiTransitionStore((s) => s.splashNoticeText);
   const splashNoticeTone = useUiTransitionStore((s) => s.splashNoticeTone);
+  const splashWaitForPath = useUiTransitionStore((s) => s.splashWaitForPath);
   const closeSplash = useUiTransitionStore((s) => s.closeSplash);
 
   const [progress, setProgress] = useState(0);
+  const [barFinished, setBarFinished] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
 
   useEffect(() => {
     if (!splashOpen) return;
     setProgress(0);
+    setBarFinished(false);
     setFadingOut(false);
 
     let rafId = 0;
-    let closeTimer = 0;
     const startTime = performance.now();
     const duration = Math.max(800, splashDurationMs);
 
     const tick = (now: number) => {
       const elapsed = now - startTime;
       const ratio = Math.min(1, elapsed / duration);
-      // Ease-out cubic for silky smooth motion
       const eased = 1 - Math.pow(1 - ratio, 2.4);
       setProgress(Math.round(eased * 100));
 
@@ -45,20 +51,33 @@ export function DragonSplashOverlay() {
         rafId = window.requestAnimationFrame(tick);
       } else {
         setProgress(100);
-        setFadingOut(true);
-        closeTimer = window.setTimeout(() => {
-          closeSplash();
-        }, 220);
+        setBarFinished(true);
       }
     };
 
     rafId = window.requestAnimationFrame(tick);
-
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.clearTimeout(closeTimer);
     };
-  }, [splashOpen, splashKey, splashDurationMs, closeSplash]);
+  }, [splashOpen, splashKey, splashDurationMs]);
+
+  useEffect(() => {
+    if (!splashOpen || !barFinished) return;
+
+    const ready = !splashWaitForPath || pathname === splashWaitForPath;
+    if (ready) {
+      setFadingOut(true);
+      const t = window.setTimeout(() => closeSplash(), 200);
+      return () => window.clearTimeout(t);
+    }
+
+    // Fallback an toàn tối đa 2 giây nếu mạng chậm
+    const fallbackTimer = window.setTimeout(() => {
+      setFadingOut(true);
+      window.setTimeout(() => closeSplash(), 200);
+    }, 2000);
+    return () => window.clearTimeout(fallbackTimer);
+  }, [splashOpen, barFinished, splashWaitForPath, pathname, closeSplash]);
 
   if (!splashOpen) return null;
 
@@ -66,11 +85,10 @@ export function DragonSplashOverlay() {
     <div
       role="status"
       aria-live="polite"
-      className={`fixed inset-0 z-[10000] flex items-center justify-center bg-[#eef2f8]/92 p-6 backdrop-blur-2xl transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[10000] flex items-center justify-center bg-[#eef2f8]/98 p-6 backdrop-blur-2xl transition-opacity duration-200 ${
         fadingOut ? 'opacity-0' : 'opacity-100'
       }`}
     >
-      {/* Ambient radial gold + cobalt aura */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(235,190,82,0.34)_0%,rgba(59,123,248,0.12)_48%,transparent_72%)] blur-2xl" />
       </div>
@@ -153,7 +171,6 @@ export function GlobalStepProgressBar() {
   const [visible, setVisible] = useState(false);
   const [widthPct, setWidthPct] = useState(0);
 
-  // Hook into all API calls automatically
   useEffect(() => {
     return registerApiProgressHook((phase) => {
       if (phase === 'start') beginOp();
@@ -161,7 +178,6 @@ export function GlobalStepProgressBar() {
     });
   }, [beginOp, endOp]);
 
-  // Smooth step bar on route change or manual step pulse
   useEffect(() => {
     setVisible(true);
     setWidthPct(28);
@@ -178,7 +194,6 @@ export function GlobalStepProgressBar() {
     };
   }, [pathname, stepPulseKey]);
 
-  // Keep bar active while API requests are in flight
   useEffect(() => {
     if (pendingOps > 0) {
       setVisible(true);

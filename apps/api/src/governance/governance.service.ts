@@ -15,6 +15,15 @@ export interface GovernanceActorContext {
   role: VnsgUserRole;
 }
 
+const OWNER_CREATABLE_ROLES: readonly VnsgUserRole[] = [
+  'DEPUTY_DIRECTOR',
+  'LICENSED_APPRAISER',
+  'QC_MANAGER',
+  'APPRAISER_STAFF',
+  'CS_ADMIN',
+  'CLIENT_BANK',
+];
+
 @Injectable()
 export class GovernanceService {
   constructor(
@@ -52,11 +61,22 @@ export class GovernanceService {
     actor: GovernanceActorContext,
     dto: AdminCreateUserDto,
   ) {
-    if (actor.role !== 'ROOT_ADMIN') {
+    const isRoot = actor.role === 'ROOT_ADMIN';
+    const isOrgOwner = actor.role === 'DIRECTOR' || actor.role === 'DEPUTY_DIRECTOR';
+
+    if (!isRoot && !isOrgOwner) {
       throw new VnsgDomainException(
         HttpStatus.FORBIDDEN,
-        'ROOT_ADMIN_REQUIRED',
-        'Chỉ Root Admin mới có toàn quyền thêm mới tài khoản người dùng. Các quản trị viên khác chỉ có quyền vô hiệu hóa.',
+        'USER_CREATE_FORBIDDEN',
+        'Chỉ Root Admin hoặc Giám đốc / Phó Giám đốc của tổ chức mới được tạo tài khoản nhân sự.',
+      );
+    }
+
+    if (isOrgOwner && !OWNER_CREATABLE_ROLES.includes(dto.role)) {
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'PRIVILEGE_ESCALATION_BLOCKED',
+        'Chủ doanh nghiệp chỉ được cấp các vai trò nghiệp vụ trong tổ chức (Phó Giám đốc, TĐV Thẻ BTC, QA/QC, Chuyên viên, Điều phối CS, Đối tác Ngân hàng).',
       );
     }
 
@@ -72,6 +92,11 @@ export class GovernanceService {
         'Địa chỉ Gmail này đã tồn tại trên hệ thống ĐỊNH GIÁ Tự Động Toàn Trình.',
       );
     }
+
+    const tenant = await this.prisma.vnsgTenant.findUnique({
+      where: { id: tenantId },
+      select: { code: true, legalName: true },
+    });
 
     const passwordHash = this.shield.crypto.hashPassword(dto.password);
     const created = await this.prisma.vnsgUser.create({
@@ -99,15 +124,21 @@ export class GovernanceService {
       tenantId,
       entityType: 'USER',
       entityId: created.id,
-      action: 'USER_CREATED_BY_ROOT_ADMIN',
+      action: isRoot ? 'USER_CREATED_BY_ROOT_ADMIN' : 'USER_CREATED_BY_ORG_OWNER',
       actorUserId: actor.userId,
       payload: {
         email: created.email,
         role: created.role,
+        actorRole: actor.role,
+        tenantCode: tenant?.code ?? null,
       },
     });
 
-    return created;
+    return {
+      ...created,
+      tenantCode: tenant?.code ?? '',
+      tenantName: tenant?.legalName ?? '',
+    };
   }
 
   public async updateUser(

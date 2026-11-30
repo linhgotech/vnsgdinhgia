@@ -42,10 +42,14 @@ interface SystemModuleRow {
 
 interface AuditLogRow {
   id: string;
+  tenantId: string;
+  tenantCode: string;
+  tenantName: string;
   sequenceNo: number;
   entityType: string;
   entityId: string;
   action: string;
+  logScope: 'USER' | 'ORGANIZATION' | 'SYSTEM';
   actorUserId: string | null;
   actorName: string;
   actorEmail: string;
@@ -63,6 +67,8 @@ interface AuditLogResponse {
   totalPages: number;
   availableEntityTypes: string[];
   availableActions: string[];
+  availableTenants: Array<{ id: string; code: string; legalName: string }>;
+  availableUsers: Array<{ id: string; fullName: string; email: string; role: string }>;
 }
 
 const MODULE_CATEGORIES: Array<{ value: VnsgModuleCategory; label: string }> = [
@@ -74,12 +80,19 @@ const MODULE_CATEGORIES: Array<{ value: VnsgModuleCategory; label: string }> = [
 ];
 
 const AUDIT_ENTITY_PRESETS = [
-  { value: 'SYSTEM_GOVERNANCE', label: 'Quản trị Hệ thống (SYSTEM_GOVERNANCE)' },
-  { value: 'SYSTEM_MODULE', label: 'Phân hệ Nghiệp vụ (SYSTEM_MODULE)' },
+  { value: 'ORGANIZATION', label: 'Tổ chức / Doanh nghiệp (ORGANIZATION)' },
   { value: 'USER', label: 'Tài khoản Người dùng (USER)' },
   { value: 'VALUATION_CASE', label: 'Hồ sơ Thẩm định (VALUATION_CASE)' },
   { value: 'CERTIFICATE', label: 'Chứng thư Thẩm định (CERTIFICATE)' },
+  { value: 'SYSTEM_GOVERNANCE', label: 'Quản trị Hệ thống (SYSTEM_GOVERNANCE)' },
+  { value: 'SYSTEM_MODULE', label: 'Phân hệ Nghiệp vụ (SYSTEM_MODULE)' },
   { value: 'SECURITY_POLICY', label: 'Chính sách Bảo mật (SECURITY_POLICY)' },
+];
+
+const LOG_SCOPE_OPTIONS = [
+  { value: 'USER', label: 'Log Người dùng Hệ thống (USER)' },
+  { value: 'ORGANIZATION', label: 'Log Tổ chức & Hồ sơ (ORGANIZATION)' },
+  { value: 'SYSTEM', label: 'Log Quản trị Hệ thống (SYSTEM)' },
 ];
 
 export default function RootAdminConsolePage() {
@@ -106,7 +119,7 @@ export default function RootAdminConsolePage() {
   const [modBusy, setModBusy] = useState(false);
 
   // ============================================================================
-  // TAB 2: AUDIT LOG (USER OPERATIONS + MANUAL AUDIT RECORD FORM)
+  // TAB 2: AUDIT LOG (SYSTEM USERS & ORGANIZATIONS + MANUAL AUDIT RECORD FORM)
   // ============================================================================
   const [auditData, setAuditData] = useState<AuditLogResponse>({
     items: [],
@@ -116,7 +129,12 @@ export default function RootAdminConsolePage() {
     totalPages: 1,
     availableEntityTypes: [],
     availableActions: [],
+    availableTenants: [],
+    availableUsers: [],
   });
+  const [auditScopeFilter, setAuditScopeFilter] = useState<'ALL' | 'USER' | 'ORGANIZATION'>('ALL');
+  const [auditTenantFilter, setAuditTenantFilter] = useState('ALL');
+  const [auditActorFilter, setAuditActorFilter] = useState('ALL');
   const [auditSearch, setAuditSearch] = useState('');
   const [auditEntityFilter, setAuditEntityFilter] = useState('ALL');
   const [auditActionFilter, setAuditActionFilter] = useState('ALL');
@@ -124,7 +142,9 @@ export default function RootAdminConsolePage() {
   const [auditPageSize, setAuditPageSize] = useState<VnsgPageSize>(10);
 
   // Manual Audit Entry Form
-  const [manualEntityType, setManualEntityType] = useState('SYSTEM_GOVERNANCE');
+  const [manualLogScope, setManualLogScope] = useState<'USER' | 'ORGANIZATION' | 'SYSTEM'>('ORGANIZATION');
+  const [manualTargetTenantId, setManualTargetTenantId] = useState('SELF');
+  const [manualEntityType, setManualEntityType] = useState('ORGANIZATION');
   const [manualEntityId, setManualEntityId] = useState('ROOT-AUDIT');
   const [manualAction, setManualAction] = useState('ROOT_AUDIT_REVIEW');
   const [manualSummary, setManualSummary] = useState('');
@@ -145,6 +165,9 @@ export default function RootAdminConsolePage() {
     const qs = new URLSearchParams({
       page: String(auditPage),
       pageSize: String(auditPageSize),
+      ...(auditScopeFilter !== 'ALL' ? { logScope: auditScopeFilter } : {}),
+      ...(auditTenantFilter !== 'ALL' ? { tenantId: auditTenantFilter } : {}),
+      ...(auditActorFilter !== 'ALL' ? { actorUserId: auditActorFilter } : {}),
       ...(auditSearch.trim() ? { search: auditSearch.trim() } : {}),
       ...(auditEntityFilter !== 'ALL' ? { entityType: auditEntityFilter } : {}),
       ...(auditActionFilter !== 'ALL' ? { action: auditActionFilter } : {}),
@@ -155,7 +178,17 @@ export default function RootAdminConsolePage() {
     } catch {
       // ignore transient error
     }
-  }, [isRootAdmin, auditPage, auditPageSize, auditSearch, auditEntityFilter, auditActionFilter]);
+  }, [
+    isRootAdmin,
+    auditPage,
+    auditPageSize,
+    auditScopeFilter,
+    auditTenantFilter,
+    auditActorFilter,
+    auditSearch,
+    auditEntityFilter,
+    auditActionFilter,
+  ]);
 
   useEffect(() => {
     if (!user || !isRootAdmin) return;
@@ -293,6 +326,8 @@ export default function RootAdminConsolePage() {
       await vnsgApiRequest('/root-admin/audit-logs', {
         method: 'POST',
         body: {
+          ...(manualTargetTenantId !== 'SELF' ? { targetTenantId: manualTargetTenantId } : {}),
+          logScope: manualLogScope,
           entityType: manualEntityType,
           entityId: manualEntityId.trim() || 'ROOT-AUDIT',
           action: manualAction.trim().toUpperCase(),
@@ -302,7 +337,7 @@ export default function RootAdminConsolePage() {
       setManualSummary('');
       setBanner({
         type: 'success',
-        text: 'Đã ghi nhận bản ghi nhật ký kiểm toán bất biến SHA-256 thành công!',
+        text: 'Đã ghi nhận bản ghi nhật ký kiểm toán bất biến SHA-256 cho Người dùng / Tổ chức thành công!',
       });
       setAuditPage(1);
       await loadAuditLogs();
@@ -337,7 +372,7 @@ export default function RootAdminConsolePage() {
           <div className="vnsg-glass-card flex flex-wrap gap-2 rounded-2xl p-2">
             {[
               { id: 'modules', label: `Phân hệ Nghiệp vụ (${modules.length})`, icon: Boxes },
-              { id: 'audit', label: `Nhật ký Thao tác Người dùng (${auditData.total})`, icon: ScrollText },
+              { id: 'audit', label: `Log Người dùng & Tổ chức (${auditData.total})`, icon: ScrollText },
               { id: 'architecture', label: '7 Giai đoạn • 5 Nhóm TS • VNSG-Shield', icon: Layers },
             ].map((item) => {
               const Icon = item.icon;
@@ -592,7 +627,7 @@ export default function RootAdminConsolePage() {
             </div>
           )}
 
-          {/* TAB 2: AUDIT LOG (USER OPERATIONS + MANUAL AUDIT FORM — ROOT ADMIN ONLY) */}
+          {/* TAB 2: AUDIT LOG (SYSTEM USERS & ORGANIZATIONS + MANUAL AUDIT FORM — ROOT ADMIN ONLY) */}
           {tab === 'audit' && (
             <div className="space-y-5">
               {/* Manual Audit Entry Form */}
@@ -603,8 +638,32 @@ export default function RootAdminConsolePage() {
                 <div className="md:col-span-12">
                   <h2 className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
                     <ScrollText className="h-4 w-4 text-[#c58e24]" />
-                    Ghi nhận Nhật ký Thao tác / Kiểm toán Hệ thống (SHA-256 Bất biến — Chỉ Root Admin)
+                    Ghi Log Kiểm toán Người dùng Hệ thống &amp; Tổ chức (SHA-256 Bất biến — Chỉ Root Admin)
                   </h2>
+                </div>
+                <div className="md:col-span-3">
+                  <label className="mb-1 block text-[11px] font-bold text-slate-700">Phạm vi Log *</label>
+                  <SearchableSelect
+                    value={manualLogScope}
+                    onChange={(val) => setManualLogScope(val as 'USER' | 'ORGANIZATION' | 'SYSTEM')}
+                    options={LOG_SCOPE_OPTIONS}
+                    searchPlaceholder="Chọn phạm vi log..."
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="mb-1 block text-[11px] font-bold text-slate-700">Tổ chức áp dụng *</label>
+                  <SearchableSelect
+                    value={manualTargetTenantId}
+                    onChange={setManualTargetTenantId}
+                    options={[
+                      { value: 'SELF', label: `Tổ chức hiện tại (${user?.tenantCode ?? 'VNSG-DEFAULT'})` },
+                      ...auditData.availableTenants.map((t) => ({
+                        value: t.id,
+                        label: `${t.code} — ${t.legalName}`,
+                      })),
+                    ]}
+                    searchPlaceholder="Tìm nhanh tổ chức..."
+                  />
                 </div>
                 <div className="md:col-span-3">
                   <label className="mb-1 block text-[11px] font-bold text-slate-700">Loại đối tượng *</label>
@@ -615,7 +674,7 @@ export default function RootAdminConsolePage() {
                     searchPlaceholder="Tìm nhanh loại đối tượng..."
                   />
                 </div>
-                <div className="md:col-span-2">
+                <div className="md:col-span-3">
                   <label className="mb-1 block text-[11px] font-bold text-slate-700">Mã đối tượng *</label>
                   <input
                     required
@@ -625,7 +684,7 @@ export default function RootAdminConsolePage() {
                     className="vnsg-glass-input w-full rounded-xl px-3 py-2 font-mono text-xs"
                   />
                 </div>
-                <div className="md:col-span-2">
+                <div className="md:col-span-3">
                   <label className="mb-1 block text-[11px] font-bold text-slate-700">Mã hành động *</label>
                   <input
                     required
@@ -635,14 +694,14 @@ export default function RootAdminConsolePage() {
                     className="vnsg-glass-input w-full rounded-xl px-3 py-2 font-mono text-xs"
                   />
                 </div>
-                <div className="md:col-span-3">
+                <div className="md:col-span-7">
                   <label className="mb-1 block text-[11px] font-bold text-slate-700">Nội dung ghi log *</label>
                   <input
                     required
                     minLength={5}
                     value={manualSummary}
                     onChange={(e) => setManualSummary(e.target.value)}
-                    placeholder="Ghi nhận rà soát phân quyền / vận hành..."
+                    placeholder="Ghi nhận kiểm toán hoạt động người dùng hoặc tổ chức..."
                     className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs"
                   />
                 </div>
@@ -657,48 +716,32 @@ export default function RootAdminConsolePage() {
                 </div>
               </form>
 
-              {/* Filter & Paginated Audit Log Table */}
+              {/* Filter & Paginated Audit Log Table (User Logs + Organization Logs) */}
               <div className="vnsg-glass-card rounded-[24px] p-5">
-                <div className="mb-4 flex flex-wrap items-center gap-2.5">
-                  <div className="relative min-w-[200px] flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
-                      value={auditSearch}
-                      onChange={(e) => {
-                        setAuditSearch(e.target.value);
-                        setAuditPage(1);
-                      }}
-                      placeholder="Tìm theo email người thao tác, hành động, mã hồ sơ..."
-                      className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
-                    />
-                  </div>
-                  <div className="w-48">
-                    <SearchableSelect
-                      value={auditEntityFilter}
-                      onChange={(val) => {
-                        setAuditEntityFilter(val);
-                        setAuditPage(1);
-                      }}
-                      options={[
-                        { value: 'ALL', label: 'Tất cả loại đối tượng' },
-                        ...auditData.availableEntityTypes.map((e) => ({ value: e, label: e })),
-                      ]}
-                      searchPlaceholder="Tìm nhanh đối tượng..."
-                    />
-                  </div>
-                  <div className="w-52">
-                    <SearchableSelect
-                      value={auditActionFilter}
-                      onChange={(val) => {
-                        setAuditActionFilter(val);
-                        setAuditPage(1);
-                      }}
-                      options={[
-                        { value: 'ALL', label: 'Tất cả hành động' },
-                        ...auditData.availableActions.map((a) => ({ value: a, label: a })),
-                      ]}
-                      searchPlaceholder="Tìm nhanh hành động..."
-                    />
+                {/* Quick Scope Pills */}
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-full bg-white/80 p-1">
+                    {[
+                      { id: 'ALL', label: 'Tất cả Nhật ký' },
+                      { id: 'USER', label: 'Log Người dùng Hệ thống' },
+                      { id: 'ORGANIZATION', label: 'Log các Tổ chức' },
+                    ].map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setAuditScopeFilter(s.id as typeof auditScopeFilter);
+                          setAuditPage(1);
+                        }}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                          auditScopeFilter === s.id
+                            ? 'vnsg-cobalt-btn'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
                   </div>
                   <button
                     type="button"
@@ -710,12 +753,82 @@ export default function RootAdminConsolePage() {
                   </button>
                 </div>
 
+                <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={auditSearch}
+                      onChange={(e) => {
+                        setAuditSearch(e.target.value);
+                        setAuditPage(1);
+                      }}
+                      placeholder="Tìm mã tổ chức, Gmail, hành động..."
+                      className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                  <SearchableSelect
+                    value={auditTenantFilter}
+                    onChange={(val) => {
+                      setAuditTenantFilter(val);
+                      setAuditPage(1);
+                    }}
+                    options={[
+                      { value: 'ALL', label: 'Tất cả tổ chức' },
+                      ...auditData.availableTenants.map((t) => ({
+                        value: t.id,
+                        label: `${t.code} — ${t.legalName}`,
+                      })),
+                    ]}
+                    searchPlaceholder="Lọc theo tổ chức..."
+                  />
+                  <SearchableSelect
+                    value={auditActorFilter}
+                    onChange={(val) => {
+                      setAuditActorFilter(val);
+                      setAuditPage(1);
+                    }}
+                    options={[
+                      { value: 'ALL', label: 'Tất cả người dùng' },
+                      ...auditData.availableUsers.map((u) => ({
+                        value: u.id,
+                        label: `${u.fullName} (${u.email})`,
+                      })),
+                    ]}
+                    searchPlaceholder="Lọc theo người dùng..."
+                  />
+                  <SearchableSelect
+                    value={auditEntityFilter}
+                    onChange={(val) => {
+                      setAuditEntityFilter(val);
+                      setAuditPage(1);
+                    }}
+                    options={[
+                      { value: 'ALL', label: 'Tất cả đối tượng' },
+                      ...auditData.availableEntityTypes.map((e) => ({ value: e, label: e })),
+                    ]}
+                    searchPlaceholder="Tìm loại đối tượng..."
+                  />
+                  <SearchableSelect
+                    value={auditActionFilter}
+                    onChange={(val) => {
+                      setAuditActionFilter(val);
+                      setAuditPage(1);
+                    }}
+                    options={[
+                      { value: 'ALL', label: 'Tất cả hành động' },
+                      ...auditData.availableActions.map((a) => ({ value: a, label: a })),
+                    ]}
+                    searchPlaceholder="Tìm hành động..."
+                  />
+                </div>
+
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-500">
                         <th className="p-2.5">#</th>
                         <th className="p-2.5">Thời gian</th>
+                        <th className="p-2.5">Tổ chức</th>
                         <th className="p-2.5">Người thao tác</th>
                         <th className="p-2.5">Hành động &amp; Đối tượng</th>
                         <th className="p-2.5">Chi tiết &amp; Mã băm SHA-256</th>
@@ -724,7 +837,7 @@ export default function RootAdminConsolePage() {
                     <tbody className="divide-y divide-slate-100">
                       {auditData.items.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="p-8 text-center text-slate-400">
+                          <td colSpan={6} className="p-8 text-center text-slate-400">
                             Chưa có bản ghi nhật ký thao tác nào phù hợp bộ lọc.
                           </td>
                         </tr>
@@ -738,15 +851,28 @@ export default function RootAdminConsolePage() {
                               {row.createdAt.slice(0, 19).replace('T', ' ')}
                             </td>
                             <td className="p-2.5">
+                              <span className="rounded-md bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-black text-[#7a5010]">
+                                {row.tenantCode}
+                              </span>
+                              <p className="mt-0.5 max-w-[160px] truncate text-[10px] text-slate-500">
+                                {row.tenantName}
+                              </p>
+                            </td>
+                            <td className="p-2.5">
                               <p className="font-bold text-slate-900">{row.actorName}</p>
                               <p className="font-mono text-[10px] text-slate-500">
                                 {row.actorEmail} • {row.actorRole}
                               </p>
                             </td>
                             <td className="p-2.5">
-                              <span className="rounded-full bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2f6fed]">
-                                {row.action}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="rounded-full bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-bold text-[#2f6fed]">
+                                  {row.action}
+                                </span>
+                                <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                                  {row.logScope}
+                                </span>
+                              </div>
                               <p className="mt-1 font-mono text-[10px] text-slate-500">
                                 {row.entityType} • {row.entityId.slice(0, 14)}
                               </p>

@@ -1,19 +1,23 @@
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import jwt from 'jsonwebtoken';
-import type {
-  ForgotPasswordOtpDto,
-  LoginAuthDto,
-  RegisterGmailDto,
-  ResetPasswordWithOtpDto,
-  VerifyOtpDto,
-  VnsgUserRole,
+import {
+  VNSG_TENANT_CODE_REGEX,
+  type ChangeMyPasswordDto,
+  type ForgotPasswordOtpDto,
+  type LoginAuthDto,
+  type RegisterGmailDto,
+  type ResetPasswordWithOtpDto,
+  type UpdateMyProfileDto,
+  type VerifyOtpDto,
+  type VnsgUserRole,
 } from '@valuos/shared-types';
 import { getVnsgEnv } from '../config/env';
 import { PrismaService } from '../common/prisma.service';
 import { VnsgDomainException } from '../common/envelope';
 import { VnsgShieldService } from '../shield/shield.service';
 import { GmailMailerService, type OtpMailDeliveryResult } from './gmail-mailer.service';
+import { TaxCodeLookupService } from './tax-code-lookup.service';
 import { generateBase32Secret, verifyTotpCode } from './totp.util';
 
 export interface RolePermissionMatrix {
@@ -26,6 +30,9 @@ export interface RolePermissionMatrix {
   canApproveQaTier2: boolean;
   canIssueCertificate: boolean;
   canManageLicensesAndConflicts: boolean;
+  canManageOrgUsers: boolean;
+  canManageAllOrganizations: boolean;
+  canDeleteOrganizations: boolean;
   canManageRootSystem: boolean;
   canDisableUsersOnly: boolean;
   roleLabelVi: string;
@@ -42,6 +49,7 @@ export interface AuthTokenPair {
     tenantId: string;
     tenantCode: string;
     tenantName: string;
+    tenantTaxCode?: string;
     email: string;
     fullName: string;
     role: VnsgUserRole;
@@ -54,18 +62,23 @@ export interface AuthTokenPair {
 export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
   const isRoot = role === 'ROOT_ADMIN';
   const isSuper = isRoot || role === 'SUPER_ADMIN';
+  const isOrgLeader = role === 'DIRECTOR' || role === 'DEPUTY_DIRECTOR';
   const labels: Record<VnsgUserRole, { label: string; subtitle: string }> = {
     ROOT_ADMIN: {
       label: 'Quản trị Tối cao (Root Admin)',
-      subtitle: 'Toàn quyền cao nhất: Thêm/Sửa/Xóa/Vô hiệu hóa Phân hệ, Nhật ký Audit Log, Kiến trúc Lõi & Quản trị User toàn hệ thống.',
+      subtitle: 'Toàn quyền cao nhất: Quản trị Đa tổ chức (Vô hiệu hóa/Xóa), Phân hệ, Nhật ký User & Tổ chức.',
     },
     SUPER_ADMIN: {
       label: 'Quản trị Hệ thống Cấp cao',
-      subtitle: 'Giám sát vận hành đa tổ chức, bảo mật và chỉ có quyền vô hiệu hóa tài khoản.',
+      subtitle: 'Giám sát toàn bộ các tổ chức, nhân viên, hồ sơ và có quyền vô hiệu hóa (không có quyền xóa).',
     },
     DIRECTOR: {
       label: 'Giám đốc Doanh nghiệp TĐG',
-      subtitle: 'Phê duyệt Tầng 3, Ký số Chứng thư, Miễn trừ có điều kiện & Giám sát SLA toàn công ty.',
+      subtitle: 'Chủ doanh nghiệp: Tạo nhân sự nội bộ theo phân quyền, Ký số Chứng thư Tầng 3 & Giám sát SLA tổ chức.',
+    },
+    DEPUTY_DIRECTOR: {
+      label: 'Phó Giám đốc Doanh nghiệp TĐG',
+      subtitle: 'Ban Giám đốc: Tạo & điều phối nhân sự tổ chức, Phê duyệt & Ký số Chứng thư theo phân quyền.',
     },
     LICENSED_APPRAISER: {
       label: 'Thẩm định viên về giá (Có thẻ BTC)',
@@ -90,18 +103,21 @@ export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
   };
 
   return {
-    canCreateCase: isSuper || ['CLIENT_BANK', 'CS_ADMIN', 'DIRECTOR'].includes(role),
+    canCreateCase: isSuper || isOrgLeader || ['CLIENT_BANK', 'CS_ADMIN'].includes(role),
     canVerifyChecklist:
-      isSuper || ['CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
-    canWaiveChecklist: isSuper || role === 'DIRECTOR',
-    canSubmitFieldSurvey: isSuper || ['APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
-    canManageComparables: isSuper || ['APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
-    canEvaluateCalculation: isSuper || ['APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
-    canApproveQaTier2: isSuper || ['QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
-    canIssueCertificate: isSuper || ['LICENSED_APPRAISER', 'DIRECTOR'].includes(role),
-    canManageLicensesAndConflicts: isSuper || ['DIRECTOR', 'QC_MANAGER'].includes(role),
+      isSuper || isOrgLeader || ['CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER'].includes(role),
+    canWaiveChecklist: isSuper || isOrgLeader,
+    canSubmitFieldSurvey: isSuper || isOrgLeader || ['APPRAISER_STAFF', 'LICENSED_APPRAISER'].includes(role),
+    canManageComparables: isSuper || isOrgLeader || ['APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER'].includes(role),
+    canEvaluateCalculation: isSuper || isOrgLeader || ['APPRAISER_STAFF', 'LICENSED_APPRAISER'].includes(role),
+    canApproveQaTier2: isSuper || isOrgLeader || ['QC_MANAGER', 'LICENSED_APPRAISER'].includes(role),
+    canIssueCertificate: isSuper || isOrgLeader || role === 'LICENSED_APPRAISER',
+    canManageLicensesAndConflicts: isSuper || isOrgLeader || role === 'QC_MANAGER',
+    canManageOrgUsers: isRoot || isOrgLeader,
+    canManageAllOrganizations: isRoot || role === 'SUPER_ADMIN',
+    canDeleteOrganizations: isRoot,
     canManageRootSystem: isRoot,
-    canDisableUsersOnly: !isRoot && (role === 'SUPER_ADMIN' || role === 'DIRECTOR'),
+    canDisableUsersOnly: !isRoot && (role === 'SUPER_ADMIN' || isOrgLeader),
     roleLabelVi: labels[role].label,
     dashboardSubtitle: labels[role].subtitle,
   };
@@ -110,13 +126,17 @@ export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
 @Injectable()
 export class AuthService {
   private readonly mailer: GmailMailerService;
+  private readonly taxLookup: TaxCodeLookupService;
+  private readonly tenantVerifyHits = new Map<string, number[]>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly shield: VnsgShieldService,
     @Optional() mailer?: GmailMailerService,
+    @Optional() taxLookup?: TaxCodeLookupService,
   ) {
     this.mailer = mailer ?? new GmailMailerService();
+    this.taxLookup = taxLookup ?? new TaxCodeLookupService();
   }
 
   private sha256(value: string): string {
@@ -138,6 +158,75 @@ export class AuthService {
     return crypto.timingSafeEqual(bufA, bufB);
   }
 
+  private async generateUniqueTenantCode(): Promise<string> {
+    const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const randomSegment = () => {
+      const bytes = crypto.randomBytes(4);
+      let out = '';
+      for (const b of bytes) {
+        out += chars[b % chars.length];
+      }
+      return out;
+    };
+
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      const candidate = `DG-${randomSegment()}-${randomSegment()}`;
+      const exists = await this.prisma.vnsgTenant.findUnique({ where: { code: candidate } });
+      if (!exists) return candidate;
+    }
+    throw new VnsgDomainException(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'TENANT_CODE_GENERATION_FAILED',
+      'Không thể khởi tạo Mã tổ chức duy nhất. Vui lòng thử lại.',
+    );
+  }
+
+  public async verifyTenantCode(rawCode: string, sourceIp = 'unknown') {
+    const code = rawCode.trim().toUpperCase();
+    if (!VNSG_TENANT_CODE_REGEX.test(code)) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_TENANT_CODE_FORMAT',
+        'Mã tổ chức không đúng cấu trúc quy định (VD: DG-XXXX-XXXX hoặc VNSG-DEFAULT).',
+      );
+    }
+
+    const now = Date.now();
+    const recent = (this.tenantVerifyHits.get(sourceIp) ?? []).filter((ts) => now - ts < 60_000);
+    if (recent.length >= 25) {
+      throw new VnsgDomainException(
+        HttpStatus.TOO_MANY_REQUESTS,
+        'TENANT_VERIFY_RATE_LIMITED',
+        'Bạn kiểm tra Mã tổ chức quá nhanh. Vui lòng chờ 60 giây.',
+      );
+    }
+    recent.push(now);
+    this.tenantVerifyHits.set(sourceIp, recent);
+
+    const tenant = await this.prisma.vnsgTenant.findUnique({ where: { code } });
+    if (!tenant) {
+      throw new VnsgDomainException(
+        HttpStatus.NOT_FOUND,
+        'TENANT_NOT_FOUND',
+        `Không tìm thấy tổ chức với Mã "${code}". Vui lòng kiểm tra lại mã do Ban Giám đốc cung cấp.`,
+      );
+    }
+    if (!tenant.isActive) {
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'TENANT_DISABLED',
+        'Tổ chức này đang bị vô hiệu hóa. Vui lòng liên hệ Quản trị hệ thống.',
+      );
+    }
+
+    return {
+      verified: true,
+      tenantCode: tenant.code,
+      legalName: tenant.legalName,
+      taxCode: tenant.taxCode,
+    };
+  }
+
   public async registerWithGmail(input: RegisterGmailDto): Promise<AuthTokenPair> {
     const emailLower = input.email.trim().toLowerCase();
     const existingAny = await this.prisma.vnsgUser.findFirst({
@@ -147,34 +236,39 @@ export class AuthService {
       throw new VnsgDomainException(
         HttpStatus.CONFLICT,
         'EMAIL_ALREADY_REGISTERED',
-        'Địa chỉ Gmail này đã được đăng ký trong hệ thống ĐỊNH GIÁ Toàn Trình.',
+        'Địa chỉ Gmail này đã được đăng ký trong hệ thống ĐỊNH GIÁ Tự Động Toàn Trình.',
       );
     }
 
-    const requestedCode = (input.tenantCode ?? 'VNSG-DEFAULT').toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    let tenant = await this.prisma.vnsgTenant.findUnique({ where: { code: requestedCode } });
+    // Xác thực chữ ký kiểm tra mã số thuế từ masothue.com — chống giả mạo tên doanh nghiệp
+    const verifiedTax = this.taxLookup.verifyTokenOrThrow(
+      input.taxVerificationToken,
+      input.taxCode,
+    );
 
-    if (!tenant) {
-      const normalizedTax =
-        input.taxCode?.trim() ||
-        `03${String(crypto.randomInt(10_000_000, 99_999_999))}`;
-      const existingTax = await this.prisma.vnsgTenant.findUnique({ where: { taxCode: normalizedTax } });
-      if (existingTax) {
-        tenant = existingTax;
-      } else {
-        tenant = await this.prisma.vnsgTenant.create({
-          data: {
-            code: requestedCode,
-            legalName: input.companyName?.trim() || 'Tổ chức Thẩm định giá ĐỊNH GIÁ Toàn Trình',
-            taxCode: normalizedTax,
-            mofCertificateNo: 'GCN-BTC-2026',
-            planTier: 'TRIAL',
-            trialCreditsRemaining: 10,
-            isActive: true,
-          },
-        });
-      }
+    const existingTax = await this.prisma.vnsgTenant.findUnique({
+      where: { taxCode: verifiedTax.taxCode },
+    });
+    if (existingTax) {
+      throw new VnsgDomainException(
+        HttpStatus.CONFLICT,
+        'TAX_CODE_ALREADY_REGISTERED',
+        `Mã số thuế ${verifiedTax.taxCode} đã đăng ký tổ chức trên hệ thống. Nếu bạn là nhân sự, vui lòng liên hệ Giám đốc/Phó Giám đốc để nhận Mã tổ chức và tài khoản.`,
+      );
     }
+
+    const uniqueTenantCode = await this.generateUniqueTenantCode();
+    const tenant = await this.prisma.vnsgTenant.create({
+      data: {
+        code: uniqueTenantCode,
+        legalName: verifiedTax.companyName,
+        taxCode: verifiedTax.taxCode,
+        mofCertificateNo: 'GCN-BTC-2026',
+        planTier: 'TRIAL',
+        trialCreditsRemaining: 10,
+        isActive: true,
+      },
+    });
 
     const passwordHash = this.shield.crypto.hashPassword(input.password);
     const createdUser = await this.prisma.vnsgUser.create({
@@ -186,6 +280,21 @@ export class AuthService {
         passwordHash,
         mfaEnabled: false,
         isActive: true,
+      },
+    });
+
+    await this.shield.appendAuditRecord({
+      tenantId: tenant.id,
+      entityType: 'ORGANIZATION',
+      entityId: tenant.id,
+      action: 'ORGANIZATION_REGISTERED',
+      actorUserId: createdUser.id,
+      payload: {
+        tenantCode: tenant.code,
+        legalName: tenant.legalName,
+        taxCode: tenant.taxCode,
+        ownerEmail: emailLower,
+        ownerRole: createdUser.role,
       },
     });
 
@@ -208,6 +317,7 @@ export class AuthService {
         tenantId: tenant.id,
         tenantCode: tenant.code,
         tenantName: tenant.legalName,
+        tenantTaxCode: tenant.taxCode,
         email: createdUser.email,
         fullName: createdUser.fullName,
         role: createdUser.role as VnsgUserRole,
@@ -220,51 +330,35 @@ export class AuthService {
 
   public async login(input: LoginAuthDto): Promise<AuthTokenPair> {
     const emailLower = input.email.trim().toLowerCase();
-    let user: {
-      id: string;
-      tenantId: string;
-      email: string;
-      fullName: string;
-      role: string;
-      passwordHash: string;
-      mfaSecretEncrypted: string | null;
-      mfaEnabled: boolean;
-      isActive: boolean;
-      tenant?: { id: string; code: string; legalName: string; isActive: boolean };
-    } | null = null;
-    let tenant: { id: string; code: string; legalName: string; isActive: boolean } | null = null;
+    const normalizedCode = input.tenantCode.trim().toUpperCase();
 
-    if (input.tenantCode) {
-      tenant = await this.prisma.vnsgTenant.findUnique({
-        where: { code: input.tenantCode.trim().toUpperCase() },
-      });
-      if (!tenant || !tenant.isActive) {
-        throw new VnsgDomainException(
-          HttpStatus.UNAUTHORIZED,
-          'AUTH_INVALID_CREDENTIALS',
-          'Mã doanh nghiệp hoặc tài khoản không hợp lệ.',
-        );
-      }
-      user = await this.prisma.vnsgUser.findUnique({
-        where: { tenantId_email: { tenantId: tenant.id, email: emailLower } },
-      });
-    } else {
-      const found = await this.prisma.vnsgUser.findFirst({
-        where: { email: emailLower, isActive: true },
-        include: { tenant: true },
-        orderBy: { createdAt: 'asc' },
-      });
-      if (found && found.tenant?.isActive) {
-        user = found;
-        tenant = found.tenant;
-      }
+    const tenant = await this.prisma.vnsgTenant.findUnique({
+      where: { code: normalizedCode },
+    });
+    if (!tenant) {
+      throw new VnsgDomainException(
+        HttpStatus.UNAUTHORIZED,
+        'TENANT_NOT_FOUND',
+        'Mã tổ chức không tồn tại trong hệ thống.',
+      );
+    }
+    if (!tenant.isActive) {
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'TENANT_DISABLED',
+        'Tổ chức này đang bị vô hiệu hóa. Vui lòng liên hệ Quản trị hệ thống.',
+      );
     }
 
-    if (!user || !tenant || !user.isActive) {
+    const user = await this.prisma.vnsgUser.findUnique({
+      where: { tenantId_email: { tenantId: tenant.id, email: emailLower } },
+    });
+
+    if (!user || !user.isActive) {
       throw new VnsgDomainException(
         HttpStatus.UNAUTHORIZED,
         'AUTH_INVALID_CREDENTIALS',
-        'Email hoặc mật khẩu không chính xác.',
+        'Email, mật khẩu không chính xác hoặc tài khoản không thuộc tổ chức này.',
       );
     }
 
@@ -304,12 +398,26 @@ export class AuthService {
       mfaVerified = true;
     }
 
+    await this.shield.appendAuditRecord({
+      tenantId: tenant.id,
+      entityType: 'USER_ACCOUNT',
+      entityId: user.id,
+      action: 'USER_LOGIN_SUCCESS',
+      actorUserId: user.id,
+      payload: {
+        email: user.email,
+        role,
+        tenantCode: tenant.code,
+      },
+    });
+
     return this.issueTokenPair(
       {
         id: user.id,
         tenantId: tenant.id,
         tenantCode: tenant.code,
         tenantName: tenant.legalName,
+        tenantTaxCode: tenant.taxCode,
         email: user.email,
         fullName: user.fullName,
         role,
@@ -567,6 +675,7 @@ export class AuthService {
       tenantId: user.tenantId,
       tenantCode: user.tenant.code,
       tenantName: user.tenant.legalName,
+      tenantTaxCode: user.tenant.taxCode,
       email: user.email,
       fullName: user.fullName,
       role,
@@ -574,6 +683,90 @@ export class AuthService {
       mfaVerified: user.mfaEnabled,
       permissions: buildRolePermissions(role),
       licenses: user.appraiserLicenses,
+    };
+  }
+
+  public async updateMyProfile(tenantId: string, userId: string, dto: UpdateMyProfileDto) {
+    const existing = await this.prisma.vnsgUser.findFirst({
+      where: { id: userId, tenantId, isActive: true },
+      include: { tenant: true },
+    });
+    if (!existing) {
+      throw new VnsgDomainException(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+    }
+
+    const updated = await this.prisma.vnsgUser.update({
+      where: { id: existing.id },
+      data: { fullName: dto.fullName.trim() },
+      include: { tenant: true },
+    });
+
+    await this.shield.appendAuditRecord({
+      tenantId,
+      entityType: 'USER_ACCOUNT',
+      entityId: updated.id,
+      action: 'USER_PROFILE_UPDATED',
+      actorUserId: userId,
+      payload: {
+        previousFullName: existing.fullName,
+        newFullName: updated.fullName,
+      },
+    });
+
+    const role = updated.role as VnsgUserRole;
+    return {
+      id: updated.id,
+      tenantId: updated.tenantId,
+      tenantCode: updated.tenant.code,
+      tenantName: updated.tenant.legalName,
+      tenantTaxCode: updated.tenant.taxCode,
+      email: updated.email,
+      fullName: updated.fullName,
+      role,
+      mfaEnabled: updated.mfaEnabled,
+      mfaVerified: updated.mfaEnabled,
+      permissions: buildRolePermissions(role),
+    };
+  }
+
+  public async changeMyPassword(tenantId: string, userId: string, dto: ChangeMyPasswordDto) {
+    const user = await this.prisma.vnsgUser.findFirst({
+      where: { id: userId, tenantId, isActive: true },
+    });
+    if (!user) {
+      throw new VnsgDomainException(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+    }
+
+    const currentOk = this.shield.crypto.verifyPassword(dto.currentPassword, user.passwordHash);
+    if (!currentOk) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'CURRENT_PASSWORD_INVALID',
+        'Mật khẩu hiện tại không chính xác.',
+      );
+    }
+
+    const nextHash = this.shield.crypto.hashPassword(dto.newPassword);
+    await this.prisma.vnsgUser.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: nextHash,
+        refreshTokenFamilyHash: null,
+      },
+    });
+
+    await this.shield.appendAuditRecord({
+      tenantId,
+      entityType: 'USER_ACCOUNT',
+      entityId: user.id,
+      action: 'USER_PASSWORD_CHANGED',
+      actorUserId: userId,
+      payload: { email: user.email },
+    });
+
+    return {
+      changed: true,
+      message: 'Đổi mật khẩu thành công! Phiên làm việc đã được bảo vệ bằng mật khẩu mới.',
     };
   }
 
@@ -636,6 +829,7 @@ export class AuthService {
         tenantId: user.tenantId,
         tenantCode: user.tenant.code,
         tenantName: user.tenant.legalName,
+        tenantTaxCode: user.tenant.taxCode,
         email: user.email,
         fullName: user.fullName,
         role: user.role as VnsgUserRole,
@@ -672,6 +866,7 @@ export class AuthService {
       tenantId: string;
       tenantCode: string;
       tenantName: string;
+      tenantTaxCode?: string;
       email: string;
       fullName: string;
       role: VnsgUserRole;

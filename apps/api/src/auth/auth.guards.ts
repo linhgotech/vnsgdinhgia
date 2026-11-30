@@ -92,7 +92,12 @@ export class VnsgRolesGuard implements CanActivate {
     if (user.role === 'ROOT_ADMIN') {
       return true;
     }
-    if (!isRootOnly && (user.role === 'SUPER_ADMIN' || requiredRoles.includes(user.role))) {
+    if (
+      !isRootOnly &&
+      (user.role === 'SUPER_ADMIN' ||
+        requiredRoles.includes(user.role) ||
+        (user.role === 'DEPUTY_DIRECTOR' && requiredRoles.includes('DIRECTOR')))
+    ) {
       return true;
     }
     throw new VnsgDomainException(

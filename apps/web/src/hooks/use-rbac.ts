@@ -14,6 +14,9 @@ export interface RolePermissionMatrix {
   canApproveQaTier2: boolean;
   canIssueCertificate: boolean;
   canManageLicensesAndConflicts: boolean;
+  canManageOrgUsers?: boolean;
+  canManageAllOrganizations?: boolean;
+  canDeleteOrganizations?: boolean;
   canManageRootSystem?: boolean;
   canDisableUsersOnly?: boolean;
   roleLabelVi: string;
@@ -25,6 +28,7 @@ export interface VnsgSessionUser {
   tenantId: string;
   tenantCode: string;
   tenantName: string;
+  tenantTaxCode?: string;
   email: string;
   fullName: string;
   role: VnsgUserRole;
@@ -42,6 +46,7 @@ interface PersistedSessionPayload {
 
 const STORAGE_KEY = 'vnsg_dinhgia_session_v2';
 const REMEMBER_EMAIL_KEY = 'vnsg_dinhgia_remember_email';
+const REMEMBER_TENANT_KEY = 'vnsg_dinhgia_remember_tenant';
 
 interface AuthSessionState {
   user: VnsgSessionUser | null;
@@ -50,6 +55,7 @@ interface AuthSessionState {
   hydrated: boolean;
   hydrateSession: () => Promise<void>;
   setSession: (user: VnsgSessionUser, accessToken: string, rememberMe?: boolean) => void;
+  updateUserLocal: (partial: Partial<VnsgSessionUser>) => void;
   clearSession: () => void;
   logout: () => Promise<void>;
 }
@@ -59,12 +65,21 @@ export function getRememberedLoginEmail(): string {
   return window.localStorage.getItem(REMEMBER_EMAIL_KEY) ?? '';
 }
 
-export function saveRememberedLoginEmail(email: string, remember: boolean): void {
+export function getRememberedTenantCode(): string {
+  if (typeof window === 'undefined') return '';
+  return window.localStorage.getItem(REMEMBER_TENANT_KEY) ?? '';
+}
+
+export function saveRememberedLoginEmail(email: string, remember: boolean, tenantCode?: string): void {
   if (typeof window === 'undefined') return;
   if (remember && email.trim()) {
     window.localStorage.setItem(REMEMBER_EMAIL_KEY, email.trim().toLowerCase());
+    if (tenantCode?.trim()) {
+      window.localStorage.setItem(REMEMBER_TENANT_KEY, tenantCode.trim().toUpperCase());
+    }
   } else {
     window.localStorage.removeItem(REMEMBER_EMAIL_KEY);
+    window.localStorage.removeItem(REMEMBER_TENANT_KEY);
   }
 }
 
@@ -94,12 +109,9 @@ export const useVnsgSessionStore = create<AuthSessionState>((set, get) => ({
             rememberMe: Boolean(parsed.rememberMe),
             hydrated: true,
           });
-          // Background silent profile verification
           void vnsgApiRequest<VnsgSessionUser>('/auth/me')
             .then((fresh) => {
-              set((prev) => ({
-                user: prev.user ? { ...prev.user, ...fresh } : fresh,
-              }));
+              get().updateUserLocal(fresh);
             })
             .catch(() => undefined);
           return;
@@ -110,7 +122,6 @@ export const useVnsgSessionStore = create<AuthSessionState>((set, get) => ({
       }
     }
 
-    // Attempt silent HttpOnly cookie refresh if user previously checked Remember Me
     try {
       const refreshed = await vnsgApiRequest<{
         accessToken: string;
@@ -133,11 +144,31 @@ export const useVnsgSessionStore = create<AuthSessionState>((set, get) => ({
       if (rememberMe) {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
         window.localStorage.setItem(REMEMBER_EMAIL_KEY, user.email);
+        window.localStorage.setItem(REMEMBER_TENANT_KEY, user.tenantCode);
       } else {
         window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       }
     }
     set({ user, accessToken, rememberMe, hydrated: true });
+  },
+
+  updateUserLocal: (partial) => {
+    const prev = get();
+    if (!prev.user) return;
+    const nextUser = { ...prev.user, ...partial };
+    set({ user: nextUser });
+    if (typeof window !== 'undefined' && prev.accessToken) {
+      const payload: PersistedSessionPayload = {
+        user: nextUser,
+        accessToken: prev.accessToken,
+        rememberMe: prev.rememberMe,
+      };
+      if (prev.rememberMe) {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } else {
+        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      }
+    }
   },
 
   clearSession: () => {
@@ -153,7 +184,7 @@ export const useVnsgSessionStore = create<AuthSessionState>((set, get) => ({
     try {
       await vnsgApiRequest('/auth/logout', { method: 'POST', authenticated: false });
     } catch {
-      // ignore network failure during sign-out
+      // ignore network failure
     } finally {
       get().clearSession();
     }
@@ -165,6 +196,8 @@ export function useRbac() {
   const hydrated = useVnsgSessionStore((s) => s.hydrated);
 
   const isRootAdmin = user?.role === 'ROOT_ADMIN';
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isOrgOwner = user?.role === 'DIRECTOR' || user?.role === 'DEPUTY_DIRECTOR';
 
   const hasRole = (...roles: VnsgUserRole[]): boolean => {
     if (!user) return false;
@@ -172,6 +205,7 @@ export function useRbac() {
     const rootOnly = roles.length === 1 && roles[0] === 'ROOT_ADMIN';
     if (rootOnly) return false;
     if (user.role === 'SUPER_ADMIN') return true;
+    if (user.role === 'DEPUTY_DIRECTOR' && roles.includes('DIRECTOR')) return true;
     return roles.includes(user.role);
   };
 
@@ -189,8 +223,12 @@ export function useRbac() {
   const canEvaluateCalculation = hasRole('APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR');
   const canManageGovernance = hasRole('QC_MANAGER', 'DIRECTOR');
   const canManageUsers = hasRole('DIRECTOR');
+  const canCreateOrgUsers = isRootAdmin || isOrgOwner;
   const canFullCrudUsers = isRootAdmin;
-  const canDisableUsersOnly = !isRootAdmin && (user?.role === 'SUPER_ADMIN' || user?.role === 'DIRECTOR');
+  const canDisableUsersOnly = !isRootAdmin && (isSuperAdmin || isOrgOwner);
+  const canManageAllOrganizations = isRootAdmin || isSuperAdmin;
+  const canDeleteOrganizations = isRootAdmin;
+
   const canApproveTier2 = (assignedAppraiserId?: string | null): boolean => {
     if (!user) return false;
     if (!hasRole('QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')) return false;
@@ -206,6 +244,8 @@ export function useRbac() {
     user,
     hydrated,
     isRootAdmin,
+    isSuperAdmin,
+    isOrgOwner,
     hasRole,
     canCreateCase,
     canWaiveChecklist,
@@ -215,8 +255,11 @@ export function useRbac() {
     canEvaluateCalculation,
     canManageGovernance,
     canManageUsers,
+    canCreateOrgUsers,
     canFullCrudUsers,
     canDisableUsersOnly,
+    canManageAllOrganizations,
+    canDeleteOrganizations,
     canApproveTier2,
     canSignCertificate,
   };

@@ -1,11 +1,13 @@
-import { Body, Controller, Get, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
+  ChangeMyPasswordSchema,
   ForgotPasswordOtpSchema,
   LoginAuthSchema,
   RegisterGmailSchema,
   ResetPasswordWithOtpSchema,
+  UpdateMyProfileSchema,
   VerifyOtpSchema,
 } from '@valuos/shared-types';
 import { buildSuccessEnvelope, VnsgDomainException } from '../common/envelope';
@@ -14,6 +16,7 @@ import {
   type VnsgAuthenticatedRequest,
 } from './auth.guards';
 import { AuthService } from './auth.service';
+import { TaxCodeLookupService } from './tax-code-lookup.service';
 
 const RefreshSchema = z.object({
   refreshToken: z.string().min(20).optional(),
@@ -25,7 +28,24 @@ const EnableMfaSchema = z.object({
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly taxLookup: TaxCodeLookupService,
+  ) {}
+
+  @Get('lookup-tax-code')
+  public async lookupTaxCode(@Req() req: Request, @Query('taxCode') taxCode = '') {
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
+    const result = await this.taxLookup.lookupTaxCode(taxCode, ip);
+    return buildSuccessEnvelope(result);
+  }
+
+  @Get('verify-tenant')
+  public async verifyTenant(@Req() req: Request, @Query('tenantCode') tenantCode = '') {
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
+    const result = await this.authService.verifyTenantCode(tenantCode, ip);
+    return buildSuccessEnvelope(result);
+  }
 
   private setSessionCookies(res: Response, refreshToken: string, rememberMe: boolean): void {
     const isProd = process.env.NODE_ENV === 'production';
@@ -209,6 +229,44 @@ export class AuthController {
     const user = req.vnsgUser!;
     const profile = await this.authService.getProfile(user.tenantId, user.userId);
     return buildSuccessEnvelope(profile);
+  }
+
+  @Patch('me/profile')
+  @UseGuards(VnsgJwtAuthGuard)
+  public async updateMyProfile(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Body() rawBody: unknown,
+  ) {
+    const parsed = UpdateMyProfileSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Thông tin cá nhân không hợp lệ.',
+      );
+    }
+    const user = req.vnsgUser!;
+    const updated = await this.authService.updateMyProfile(user.tenantId, user.userId, parsed.data);
+    return buildSuccessEnvelope(updated);
+  }
+
+  @Post('me/change-password')
+  @UseGuards(VnsgJwtAuthGuard)
+  public async changeMyPassword(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Body() rawBody: unknown,
+  ) {
+    const parsed = ChangeMyPasswordSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Thông tin đổi mật khẩu không hợp lệ.',
+      );
+    }
+    const user = req.vnsgUser!;
+    const result = await this.authService.changeMyPassword(user.tenantId, user.userId, parsed.data);
+    return buildSuccessEnvelope(result);
   }
 
   @Post('mfa/setup')

@@ -96,6 +96,7 @@ export class CertificatesService {
   ) {
     if (
       actorRole !== 'DIRECTOR' &&
+      actorRole !== 'DEPUTY_DIRECTOR' &&
       actorRole !== 'LICENSED_APPRAISER' &&
       actorRole !== 'SUPER_ADMIN' &&
       actorRole !== 'ROOT_ADMIN'

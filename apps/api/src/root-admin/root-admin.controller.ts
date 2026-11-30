@@ -14,6 +14,7 @@ import {
 import {
   CreateManualAuditLogSchema,
   CreateSystemModuleSchema,
+  UpdateOrganizationStatusSchema,
   UpdateSystemModuleSchema,
 } from '@valuos/shared-types';
 import { buildSuccessEnvelope, VnsgDomainException } from '../common/envelope';
@@ -35,6 +36,108 @@ export class RootAdminController {
   public async getActiveModules() {
     return buildSuccessEnvelope(await this.rootAdminService.listModules(true));
   }
+
+  // ============================================================================
+  // MULTI-ORGANIZATION MANAGEMENT (SUPER_ADMIN = VIEW + DISABLE | ROOT_ADMIN = ALL + DELETE)
+  // ============================================================================
+
+  @Get('admin/organizations')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
+  public async listAllOrganizations() {
+    return buildSuccessEnvelope(await this.rootAdminService.listAllOrganizations());
+  }
+
+  @Get('admin/organizations/:tenantId/overview')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
+  public async getOrganizationOverview(@Param('tenantId') tenantId: string) {
+    if (!UUID_REGEX.test(tenantId)) {
+      throw new VnsgDomainException(HttpStatus.BAD_REQUEST, 'INVALID_TENANT_ID', 'ID tổ chức không hợp lệ.');
+    }
+    return buildSuccessEnvelope(await this.rootAdminService.getOrganizationOverview(tenantId));
+  }
+
+  @Patch('admin/organizations/:tenantId/status')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
+  public async updateOrganizationStatus(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Param('tenantId') tenantId: string,
+    @Body() rawBody: unknown,
+  ) {
+    if (!UUID_REGEX.test(tenantId)) {
+      throw new VnsgDomainException(HttpStatus.BAD_REQUEST, 'INVALID_TENANT_ID', 'ID tổ chức không hợp lệ.');
+    }
+    const parsed = UpdateOrganizationStatusSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Thông tin trạng thái tổ chức không hợp lệ.',
+      );
+    }
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.rootAdminService.updateOrganizationStatus(
+        user.tenantId,
+        { userId: user.userId, role: user.role },
+        tenantId,
+        parsed.data,
+      ),
+    );
+  }
+
+  @Patch('admin/organizations/:tenantId/users/:userId/status')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
+  public async updateCrossOrgUserStatus(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Param('tenantId') tenantId: string,
+    @Param('userId') userId: string,
+    @Body() rawBody: unknown,
+  ) {
+    if (!UUID_REGEX.test(tenantId) || !UUID_REGEX.test(userId)) {
+      throw new VnsgDomainException(HttpStatus.BAD_REQUEST, 'INVALID_ID', 'Mã định danh không hợp lệ.');
+    }
+    const parsed = UpdateOrganizationStatusSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new VnsgDomainException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Trạng thái thành viên không hợp lệ.');
+    }
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.rootAdminService.updateCrossOrgUserStatus(
+        { userId: user.userId, role: user.role },
+        tenantId,
+        userId,
+        parsed.data.isActive,
+      ),
+    );
+  }
+
+  @Delete('admin/organizations/:tenantId')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('ROOT_ADMIN')
+  public async deleteOrganization(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Param('tenantId') tenantId: string,
+  ) {
+    if (!UUID_REGEX.test(tenantId)) {
+      throw new VnsgDomainException(HttpStatus.BAD_REQUEST, 'INVALID_TENANT_ID', 'ID tổ chức không hợp lệ.');
+    }
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.rootAdminService.deleteOrganization(
+        user.tenantId,
+        { userId: user.userId, role: user.role },
+        tenantId,
+      ),
+    );
+  }
+
+  // ============================================================================
+  // SYSTEM MODULES CRUD & AUDIT LOGS (ROOT_ADMIN ONLY)
+  // ============================================================================
 
   @Get('root-admin/modules')
   @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
@@ -104,18 +207,24 @@ export class RootAdminController {
   @VnsgRoles('ROOT_ADMIN')
   public async listAuditLogs(
     @Req() req: VnsgAuthenticatedRequest,
+    @Query('tenantId') tenantId?: string,
+    @Query('logScope') logScope?: string,
     @Query('search') search?: string,
     @Query('entityType') entityType?: string,
     @Query('action') action?: string,
+    @Query('actorUserId') actorUserId?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     const user = req.vnsgUser!;
     return buildSuccessEnvelope(
       await this.rootAdminService.listAuditLogs(user.tenantId, {
+        tenantId,
+        logScope,
         search,
         entityType,
         action,
+        actorUserId,
         page: page ? Number(page) : 1,
         pageSize: pageSize ? Number(pageSize) : 10,
       }),

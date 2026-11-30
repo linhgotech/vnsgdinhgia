@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
   VNSG_STAGE_ORDER,
   type VnsgAssetClass,
   type VnsgCaseStage,
+  type VnsgOrgStaffCreatableRole,
   type VnsgSlaState,
 } from '@valuos/shared-types';
 import {
@@ -22,6 +23,13 @@ import {
   Smartphone,
   FileText,
   Sparkles,
+  Building2,
+  Copy,
+  Check,
+  UserPlus,
+  Eye,
+  EyeOff,
+  Users,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
 import {
@@ -30,7 +38,7 @@ import {
 } from '@/components/ui/data-table-pagination';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useRbac } from '@/hooks/use-rbac';
-import { vnsgApiRequest } from '@/lib/api-client';
+import { VnsgApiError, vnsgApiRequest } from '@/lib/api-client';
 
 interface DashboardSummaryDto {
   actorRole: string;
@@ -88,8 +96,17 @@ const STAGE_SHORT: Record<VnsgCaseStage, string> = {
   STAGE_7_ARCHIVE_FLYWHEEL: 'S7 WORM 10Y',
 };
 
+const ORG_STAFF_ROLES: Array<{ value: VnsgOrgStaffCreatableRole; label: string; desc: string }> = [
+  { value: 'DEPUTY_DIRECTOR', label: 'Phó Giám đốc Doanh nghiệp TĐG', desc: 'Điều hành & Ký số Chứng thư cùng Giám đốc' },
+  { value: 'LICENSED_APPRAISER', label: 'Thẩm định viên về giá (Thẻ BTC)', desc: 'Chốt giá Decimal, Kiểm định NĐ 78 & Ký Chứng thư' },
+  { value: 'QC_MANAGER', label: 'Trưởng phòng QA/QC', desc: 'Soát xét Tầng 2 độc lập (SoD) & Trả lại hồ sơ' },
+  { value: 'APPRAISER_STAFF', label: 'Chuyên viên Thẩm định & Khảo sát', desc: 'Checklist OCR, Khảo sát PWA, TSSS GIS & Bảng tính' },
+  { value: 'CS_ADMIN', label: 'Điều phối & Tiếp nhận (CS)', desc: 'Tiếp nhận Stage 1 ≤ 30m & Kiểm tra XĐLI' },
+  { value: 'CLIENT_BANK', label: 'Đối tác Ngân hàng / Khách hàng', desc: 'Gửi hồ sơ yêu cầu, Theo dõi SLA & Nhận Chứng thư' },
+];
+
 export default function ExecutiveRoleDashboardPage() {
-  const { user, canCreateCase } = useRbac();
+  const { user, canCreateCase, canCreateOrgUsers } = useRbac();
   const [summary, setSummary] = useState<DashboardSummaryDto | null>(null);
   const [cases, setCases] = useState<CaseListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,6 +114,26 @@ export default function ExecutiveRoleDashboardPage() {
   const [slaTab, setSlaTab] = useState<'ALL' | 'ON_TRACK' | 'WARNING' | 'BREACHED'>('ALL');
   const [assetFilter, setAssetFilter] = useState<string>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
+  const [copiedTenantCode, setCopiedTenantCode] = useState(false);
+
+  // Business Owner Quick Staff Creation Card (Req 4a)
+  const [staffPanelOpen, setStaffPanelOpen] = useState(false);
+  const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffRole, setStaffRole] = useState<VnsgOrgStaffCreatableRole>('APPRAISER_STAFF');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [showStaffPw, setShowStaffPw] = useState(false);
+  const [staffBusy, setStaffBusy] = useState(false);
+  const [staffError, setStaffError] = useState<string | null>(null);
+  const [createdStaffHandoff, setCreatedStaffHandoff] = useState<{
+    fullName: string;
+    email: string;
+    password: string;
+    roleLabel: string;
+    tenantCode: string;
+    tenantName: string;
+  } | null>(null);
+  const [copiedHandoff, setCopiedHandoff] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -134,6 +171,78 @@ export default function ExecutiveRoleDashboardPage() {
       active = false;
     };
   }, [user]);
+
+  async function handleCopyOrgCode() {
+    if (!user?.tenantCode) return;
+    try {
+      await navigator.clipboard.writeText(user.tenantCode);
+      setCopiedTenantCode(true);
+      window.setTimeout(() => setCopiedTenantCode(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  async function handleCreateOrgStaff(e: FormEvent) {
+    e.preventDefault();
+    if (!user) return;
+    setStaffError(null);
+    setCreatedStaffHandoff(null);
+    setStaffBusy(true);
+    try {
+      const cleanedEmail = staffEmail.trim().toLowerCase();
+      await vnsgApiRequest('/governance/users', {
+        method: 'POST',
+        body: {
+          fullName: staffName.trim(),
+          email: cleanedEmail,
+          role: staffRole,
+          password: staffPassword,
+        },
+      });
+      const roleLabel =
+        ORG_STAFF_ROLES.find((r) => r.value === staffRole)?.label ?? staffRole;
+      setCreatedStaffHandoff({
+        fullName: staffName.trim(),
+        email: cleanedEmail,
+        password: staffPassword,
+        roleLabel,
+        tenantCode: user.tenantCode,
+        tenantName: user.tenantName,
+      });
+      setStaffName('');
+      setStaffEmail('');
+      setStaffPassword('');
+    } catch (err) {
+      setStaffError(
+        err instanceof VnsgApiError
+          ? err.message
+          : 'Không thể tạo tài khoản nhân sự cho tổ chức.',
+      );
+    } finally {
+      setStaffBusy(false);
+    }
+  }
+
+  async function handleCopyHandoffText() {
+    if (!createdStaffHandoff) return;
+    const text = [
+      `THÔNG TIN ĐĂNG NHẬP HỆ THỐNG ĐỊNH GIÁ TỰ ĐỘNG TOÀN TRÌNH`,
+      `- Tổ chức: ${createdStaffHandoff.tenantName}`,
+      `- Mã tổ chức (Bắt buộc bước 1): ${createdStaffHandoff.tenantCode}`,
+      `- Họ tên: ${createdStaffHandoff.fullName}`,
+      `- Vai trò phân quyền: ${createdStaffHandoff.roleLabel}`,
+      `- Gmail đăng nhập: ${createdStaffHandoff.email}`,
+      `- Mật khẩu khởi tạo: ${createdStaffHandoff.password}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedHandoff(true);
+      window.setTimeout(() => setCopiedHandoff(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
 
   const filteredCases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -174,38 +283,74 @@ export default function ExecutiveRoleDashboardPage() {
     <AppShell requireAuth onGlobalSearch={setSearchQuery}>
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* ================================================================
-            LEFT COLUMN (5 COLS) — HOLOGRAM CARD + 5 ASSET TILES + SLA INBOX
+            LEFT COLUMN (5 COLS) — ORG HOLOGRAM CARD + STAFF CREATION + 5 ASSETS + SLA
             ================================================================ */}
         <div className="space-y-5 xl:col-span-5">
-          {/* Hologram Role & Portfolio Card (Directly mirroring reference card) */}
+          {/* Hologram Role & Organization Identity Card */}
           <section className="vnsg-hologram-card rounded-[26px] p-6">
             <div className="relative z-10 flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="relative flex h-14 w-14 shrink-0 items-center justify-center bg-transparent">
                   <Image
                     src="/brand/logo-dinh-gia.png"
-                    alt="ĐỊNH GIÁ Toàn Trình"
+                    alt="ĐỊNH GIÁ Tự Động Toàn Trình"
                     width={56}
                     height={56}
                     priority
                     className="h-full w-full object-contain drop-shadow-[0_6px_16px_rgba(140,103,43,0.38)]"
                   />
                 </div>
-                <div>
-                  <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#8c672b]">
-                    {user?.tenantName ?? 'ĐỊNH GIÁ Toàn Trình'}
+                <div className="min-w-0">
+                  <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#8c672b]">
+                    {user?.tenantName ?? 'ĐỊNH GIÁ Tự Động Toàn Trình'}
                   </p>
                   <h1 className="mt-0.5 text-lg font-black text-slate-900">
                     Xin chào, {user?.fullName}
                   </h1>
                 </div>
               </div>
-              <span className="rounded-full border border-white/90 bg-white/80 px-2.5 py-1 font-mono text-[10px] font-bold text-[#2f6fed]">
-                {user?.tenantCode}
-              </span>
             </div>
 
-            <div className="relative z-10 mt-6">
+            {/* Chi tiết Thông tin Công ty & Mã tổ chức duy nhất */}
+            <div className="relative z-10 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/90 bg-white/80 px-3.5 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 shrink-0 text-[#c58e24]" />
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Mã tổ chức
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-black tracking-wider text-[#2f6fed]">
+                      {user?.tenantCode}
+                    </span>
+                    {user?.tenantTaxCode && (
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-bold text-[#7a5010]">
+                        MST: {user.tenantTaxCode}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyOrgCode()}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:border-[#2f6fed] hover:text-[#2f6fed]"
+              >
+                {copiedTenantCode ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    Đã chép
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Sao chép mã
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="relative z-10 mt-5">
               <p className="text-xs font-semibold text-slate-600">
                 Tổng Giá trị Tài sản Đã Kết luận (Decimal)
               </p>
@@ -218,8 +363,8 @@ export default function ExecutiveRoleDashboardPage() {
               </p>
             </div>
 
-            <div className="relative z-10 mt-6 flex flex-wrap items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/75 px-3 py-1.5 text-[11px] font-bold text-slate-700">
+            <div className="relative z-10 mt-5 flex flex-wrap items-center justify-between gap-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 text-[11px] font-bold text-slate-700">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#2f6fed]" />
                 {user?.permissions?.roleLabelVi ?? user?.role}
               </span>
@@ -228,11 +373,185 @@ export default function ExecutiveRoleDashboardPage() {
                 href={canCreateCase ? '/cases?new=1' : '/cases'}
                 className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-bold"
               >
-                {canCreateCase ? <Plus className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
+                {canCreateCase ? (
+                  <Plus className="h-3.5 w-3.5" />
+                ) : (
+                  <ArrowRight className="h-3.5 w-3.5" />
+                )}
                 {canCreateCase ? 'Khởi tạo Hồ sơ' : 'Mở Kanban 7 bước'}
               </Link>
             </div>
           </section>
+
+          {/* CHỨC NĂNG CẤP TÀI KHOẢN NHÂN SỰ CHO CHỦ DOANH NGHIỆP (GIÁM ĐỐC / PHÓ GIÁM ĐỐC / ROOT ADMIN) */}
+          {canCreateOrgUsers && (
+            <section className="vnsg-glass-card rounded-[24px] p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                    <UserPlus className="h-4 w-4 text-[#2f6fed]" />
+                    Cấp Tài khoản Nhân sự Tổ chức
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Tạo User theo từng vai trò quy trình 7 bước &amp; gửi kèm Mã tổ chức{' '}
+                    <strong className="font-mono text-[#2f6fed]">{user?.tenantCode}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStaffPanelOpen((v) => !v);
+                    setStaffError(null);
+                  }}
+                  className="vnsg-cobalt-btn inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-bold"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {staffPanelOpen ? 'Thu gọn' : 'Tạo nhân sự'}
+                </button>
+              </div>
+
+              {staffPanelOpen && (
+                <form
+                  onSubmit={(e) => void handleCreateOrgStaff(e)}
+                  className="mt-4 space-y-3 border-t border-slate-200/70 pt-4"
+                >
+                  {staffError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                      {staffError}
+                    </div>
+                  )}
+
+                  {createdStaffHandoff && (
+                    <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-950">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-extrabold text-emerald-800">
+                          <CheckCircle2 className="h-4 w-4" />
+                          Đã tạo tài khoản nhân sự thành công!
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyHandoffText()}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800"
+                        >
+                          {copiedHandoff ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              Đã chép
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Sao chép gửi nhân viên
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-1 rounded-xl bg-white/90 p-2.5 font-mono text-[11px] text-slate-800">
+                        <div>
+                          Mã tổ chức:{' '}
+                          <strong className="text-[#2f6fed]">{createdStaffHandoff.tenantCode}</strong>
+                        </div>
+                        <div>
+                          Gmail: <strong>{createdStaffHandoff.email}</strong>
+                        </div>
+                        <div>
+                          Mật khẩu: <strong>{createdStaffHandoff.password}</strong>
+                        </div>
+                        <div>
+                          Vai trò: <strong>{createdStaffHandoff.roleLabel}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700">Họ và tên *</label>
+                      <input
+                        required
+                        minLength={2}
+                        value={staffName}
+                        onChange={(e) => setStaffName(e.target.value)}
+                        placeholder="Trần Minh Anh"
+                        className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700">
+                        Gmail nhân viên *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={staffEmail}
+                        onChange={(e) => setStaffEmail(e.target.value)}
+                        placeholder="nhanvien@gmail.com"
+                        className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                      Vai trò phân quyền triển khai quy trình *
+                    </label>
+                    <SearchableSelect
+                      value={staffRole}
+                      onChange={(val) => setStaffRole(val as VnsgOrgStaffCreatableRole)}
+                      searchPlaceholder="Tìm nhanh vai trò nghiệp vụ..."
+                      options={ORG_STAFF_ROLES.map((r) => ({
+                        value: r.value,
+                        label: r.label,
+                        description: r.desc,
+                      }))}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700">
+                      Mật khẩu khởi tạo (≥ 8 ký tự, Hoa/Thường/Số) *
+                    </label>
+                    <div className="relative mt-1">
+                      <input
+                        type={showStaffPw ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={staffPassword}
+                        onChange={(e) => setStaffPassword(e.target.value)}
+                        placeholder="VD: NhanVien@2026"
+                        className="vnsg-glass-input w-full rounded-xl py-2 pl-3 pr-9 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowStaffPw((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                        aria-label="Hiện hoặc ẩn mật khẩu nhân sự"
+                      >
+                        {showStaffPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <Link
+                      href="/certificates?tab=users"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2f6fed] hover:underline"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      Quản lý toàn bộ nhân sự tổ chức ➔
+                    </Link>
+                    <button
+                      type="submit"
+                      disabled={staffBusy}
+                      className="vnsg-cobalt-btn rounded-full px-4 py-2 text-xs font-bold disabled:opacity-60"
+                    >
+                      {staffBusy ? 'Đang tạo...' : 'Tạo User ngay'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+          )}
 
           {/* 5 Asset-Class Mini Selector Strip */}
           <section className="vnsg-glass-card rounded-[22px] p-4">
@@ -278,7 +597,7 @@ export default function ExecutiveRoleDashboardPage() {
             </div>
           </section>
 
-          {/* SLA & Hard-Gate Bottleneck Inbox (Mirroring Dispute Inbox Card) */}
+          {/* SLA & Hard-Gate Bottleneck Inbox */}
           <section className="vnsg-glass-card rounded-[24px] p-5">
             <div className="flex items-center justify-between">
               <div>
@@ -356,7 +675,6 @@ export default function ExecutiveRoleDashboardPage() {
             RIGHT COLUMN (7 COLS) — 3 KPI CARDS + 2 CHARTS + ACTIONS + TABLE
             ================================================================ */}
         <div className="space-y-5 xl:col-span-7">
-          {/* Top 3 Frosted KPI Metric Cards (Mirroring Balance / Spend / Rewards) */}
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="vnsg-glass-card rounded-[22px] p-5">
               <p className="text-xs font-semibold text-slate-500">Tổng hồ sơ thẩm định</p>
@@ -374,7 +692,8 @@ export default function ExecutiveRoleDashboardPage() {
                 {summary?.slaComplianceRate ?? 100}%
               </p>
               <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-100/90 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                Cảnh báo: {summary?.slaBreakdown.warning ?? 0} • Quá hạn: {summary?.slaBreakdown.breached ?? 0}
+                Cảnh báo: {summary?.slaBreakdown.warning ?? 0} • Quá hạn:{' '}
+                {summary?.slaBreakdown.breached ?? 0}
               </span>
             </div>
 
@@ -394,9 +713,7 @@ export default function ExecutiveRoleDashboardPage() {
             </div>
           </section>
 
-          {/* 2 Soft Frosted Glass Charts (Spline Timeline + Pastel Bars) */}
           <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {/* Left Chart: 7-Stage Pipeline Curve */}
             <div className="vnsg-glass-card rounded-[24px] p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-extrabold text-slate-900">
@@ -412,12 +729,15 @@ export default function ExecutiveRoleDashboardPage() {
                       <stop offset="50%" stopColor="#3b7bf8" />
                       <stop offset="100%" stopColor="#c8a263" />
                     </linearGradient>
-                    <linearGradient id="vnsgAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="rgba(59,123,248,0.22)" />
-                      <stop offset="100%" stopColor="rgba(59,123,248,0.01)" />
-                    </linearGradient>
                   </defs>
-                  <line x1="12" y1="106" x2="308" y2="106" stroke="rgba(148,163,184,0.28)" strokeWidth="1" />
+                  <line
+                    x1="12"
+                    y1="106"
+                    x2="308"
+                    y2="106"
+                    stroke="rgba(148,163,184,0.28)"
+                    strokeWidth="1"
+                  />
                   <polyline
                     fill="none"
                     stroke="url(#vnsgCurveGrad)"
@@ -431,8 +751,22 @@ export default function ExecutiveRoleDashboardPage() {
                     const y = 104 - Math.round((val / maxStageVal) * 76);
                     return (
                       <g key={VNSG_STAGE_ORDER[idx]}>
-                        <circle cx={x} cy={y} r="4.5" fill="#ffffff" stroke="#2f6fed" strokeWidth="2.5" />
-                        <text x={x} y="121" textAnchor="middle" fontSize="9.5" fill="#64748b" fontWeight="700">
+                        <circle
+                          cx={x}
+                          cy={y}
+                          r="4.5"
+                          fill="#ffffff"
+                          stroke="#2f6fed"
+                          strokeWidth="2.5"
+                        />
+                        <text
+                          x={x}
+                          y="121"
+                          textAnchor="middle"
+                          fontSize="9.5"
+                          fill="#64748b"
+                          fontWeight="700"
+                        >
                           S{idx + 1}
                         </text>
                       </g>
@@ -442,7 +776,6 @@ export default function ExecutiveRoleDashboardPage() {
               </div>
             </div>
 
-            {/* Right Chart: 5 Asset Classes Frosted Pastel Bars */}
             <div className="vnsg-glass-card rounded-[24px] p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-extrabold text-slate-900">
@@ -472,7 +805,6 @@ export default function ExecutiveRoleDashboardPage() {
             </div>
           </section>
 
-          {/* Quick Action Pills Strip */}
           <section className="flex flex-wrap items-center gap-2.5">
             {canCreateCase && (
               <Link
@@ -508,7 +840,6 @@ export default function ExecutiveRoleDashboardPage() {
             )}
           </section>
 
-          {/* Frosted Case Management Table Card (Mirroring bottom table in reference) */}
           <section className="vnsg-glass-card rounded-[24px] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5 rounded-full bg-white/75 p-1">
@@ -517,18 +848,18 @@ export default function ExecutiveRoleDashboardPage() {
                   { id: 'ON_TRACK', label: 'Đúng hạn' },
                   { id: 'WARNING', label: 'Cảnh báo SLA' },
                   { id: 'BREACHED', label: 'Quá hạn' },
-                ].map((tab) => (
+                ].map((tabItem) => (
                   <button
-                    key={tab.id}
+                    key={tabItem.id}
                     type="button"
-                    onClick={() => setSlaTab(tab.id as typeof slaTab)}
+                    onClick={() => setSlaTab(tabItem.id as typeof slaTab)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
-                      slaTab === tab.id
+                      slaTab === tabItem.id
                         ? 'vnsg-cobalt-btn'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {tab.label}
+                    {tabItem.label}
                   </button>
                 ))}
               </div>
@@ -617,7 +948,8 @@ export default function ExecutiveRoleDashboardPage() {
                           <div className="hidden text-right sm:block">
                             <p className="font-mono font-extrabold text-slate-900">{valueLabel}</p>
                             <p className="text-[10px] text-slate-500">
-                              Checklist {c.mandatoryChecklistProgress} • TSSS {c.verifiedComparablesCount}/3
+                              Checklist {c.mandatoryChecklistProgress} • TSSS{' '}
+                              {c.verifiedComparablesCount}/3
                             </p>
                           </div>
 

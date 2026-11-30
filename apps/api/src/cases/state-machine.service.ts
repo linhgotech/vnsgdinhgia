@@ -121,7 +121,7 @@ export class StateMachineService {
 
     if (isReturnLoop) {
       if (
-        !['QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR', 'SUPER_ADMIN', 'ROOT_ADMIN'].includes(
+        !['QC_MANAGER', 'LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR', 'SUPER_ADMIN', 'ROOT_ADMIN'].includes(
           ctx.actorRole,
         )
       ) {

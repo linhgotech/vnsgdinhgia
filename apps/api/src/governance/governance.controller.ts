@@ -33,14 +33,14 @@ export class GovernanceController {
   constructor(private readonly governanceService: GovernanceService) {}
 
   @Get('users')
-  @VnsgRoles('DIRECTOR', 'SUPER_ADMIN')
+  @VnsgRoles('DIRECTOR', 'DEPUTY_DIRECTOR', 'SUPER_ADMIN', 'ROOT_ADMIN')
   public async listUsers(@Req() req: VnsgAuthenticatedRequest) {
     const user = req.vnsgUser!;
     return buildSuccessEnvelope(await this.governanceService.listUsers(user.tenantId));
   }
 
   @Post('users')
-  @VnsgRoles('ROOT_ADMIN')
+  @VnsgRoles('DIRECTOR', 'DEPUTY_DIRECTOR', 'ROOT_ADMIN')
   public async createUser(@Req() req: VnsgAuthenticatedRequest, @Body() rawBody: unknown) {
     const parsed = AdminCreateUserSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -61,7 +61,7 @@ export class GovernanceController {
   }
 
   @Patch('users/:userId')
-  @VnsgRoles('DIRECTOR', 'SUPER_ADMIN', 'ROOT_ADMIN')
+  @VnsgRoles('DIRECTOR', 'DEPUTY_DIRECTOR', 'SUPER_ADMIN', 'ROOT_ADMIN')
   public async updateUser(
     @Req() req: VnsgAuthenticatedRequest,
     @Param('userId') userId: string,
@@ -117,14 +117,14 @@ export class GovernanceController {
   }
 
   @Get('licenses')
-  @VnsgRoles('CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  @VnsgRoles('CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR')
   public async listLicenses(@Req() req: VnsgAuthenticatedRequest) {
     const user = req.vnsgUser!;
     return buildSuccessEnvelope(await this.governanceService.listLicenses(user.tenantId));
   }
 
   @Post('licenses')
-  @VnsgRoles('LICENSED_APPRAISER', 'DIRECTOR')
+  @VnsgRoles('LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR')
   public async createLicense(@Req() req: VnsgAuthenticatedRequest, @Body() rawBody: unknown) {
     const parsed = CreateAppraiserLicenseSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -141,14 +141,14 @@ export class GovernanceController {
   }
 
   @Get('conflicts')
-  @VnsgRoles('CS_ADMIN', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  @VnsgRoles('CS_ADMIN', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR')
   public async listConflicts(@Req() req: VnsgAuthenticatedRequest) {
     const user = req.vnsgUser!;
     return buildSuccessEnvelope(await this.governanceService.listConflicts(user.tenantId));
   }
 
   @Post('conflicts')
-  @VnsgRoles('QC_MANAGER', 'DIRECTOR')
+  @VnsgRoles('QC_MANAGER', 'DEPUTY_DIRECTOR', 'DIRECTOR')
   public async createConflict(@Req() req: VnsgAuthenticatedRequest, @Body() rawBody: unknown) {
     const parsed = CreateConflictEntitySchema.safeParse(rawBody);
     if (!parsed.success) {

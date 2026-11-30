@@ -40,6 +40,7 @@ export const VnsgUserRoleEnum = z.enum([
   'APPRAISER_STAFF',
   'QC_MANAGER',
   'LICENSED_APPRAISER',
+  'DEPUTY_DIRECTOR',
   'DIRECTOR',
   'SUPER_ADMIN',
   'ROOT_ADMIN',
@@ -239,14 +240,40 @@ export type PublicAiChatRequestDto = z.infer<typeof PublicAiChatRequestSchema>;
 // ============================================================================
 
 export const VnsgSelfRegisterRoleEnum = z.enum([
-  'CLIENT_BANK',
-  'CS_ADMIN',
-  'APPRAISER_STAFF',
-  'QC_MANAGER',
-  'LICENSED_APPRAISER',
   'DIRECTOR',
+  'DEPUTY_DIRECTOR',
 ]);
 export type VnsgSelfRegisterRole = z.infer<typeof VnsgSelfRegisterRoleEnum>;
+
+export const VnsgOrgStaffCreatableRoleEnum = z.enum([
+  'DEPUTY_DIRECTOR',
+  'LICENSED_APPRAISER',
+  'QC_MANAGER',
+  'APPRAISER_STAFF',
+  'CS_ADMIN',
+  'CLIENT_BANK',
+]);
+export type VnsgOrgStaffCreatableRole = z.infer<typeof VnsgOrgStaffCreatableRoleEnum>;
+
+export const VNSG_TENANT_CODE_REGEX = /^(VNSG-DEFAULT|DG-[A-Z0-9]{4}-[A-Z0-9]{4})$/;
+export const VNSG_TAX_CODE_REGEX = /^\d{10}(-\d{3})?$/;
+
+export const TenantCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(
+    VNSG_TENANT_CODE_REGEX,
+    'Mã tổ chức không đúng cấu trúc chuẩn (VD: DG-XXXX-XXXX hoặc VNSG-DEFAULT).',
+  );
+
+export const TaxCodeSchema = z
+  .string()
+  .trim()
+  .regex(
+    VNSG_TAX_CODE_REGEX,
+    'Mã số thuế doanh nghiệp phải gồm 10 chữ số (hoặc 10 số-3 số chi nhánh, VD: 0312345678).',
+  );
 
 export const GmailAddressSchema = z
   .string()
@@ -267,24 +294,35 @@ export const StrongPasswordSchema = z
   .refine((v) => /\d/.test(v), 'Mật khẩu cần tối thiểu 01 chữ số.');
 
 export const RegisterGmailSchema = z.object({
-  fullName: z.string().trim().min(2).max(200),
+  fullName: z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự.').max(200),
   email: GmailAddressSchema,
   password: StrongPasswordSchema,
-  role: VnsgSelfRegisterRoleEnum.default('APPRAISER_STAFF'),
-  tenantCode: z.string().trim().min(2).max(64).optional(),
-  companyName: z.string().trim().min(2).max(255).optional(),
-  taxCode: z.string().trim().min(10).max(32).optional(),
+  role: VnsgSelfRegisterRoleEnum,
+  taxCode: TaxCodeSchema,
+  companyName: z.string().trim().min(2, 'Vui lòng bấm Kiểm tra Mã số thuế để tải Tên Doanh nghiệp.').max(255),
+  taxVerificationToken: z.string().min(20, 'Vui lòng bấm nút Kiểm tra Mã số thuế trước khi đăng ký.'),
 });
 export type RegisterGmailDto = z.infer<typeof RegisterGmailSchema>;
 
 export const LoginAuthSchema = z.object({
-  tenantCode: z.string().trim().min(2).max(64).optional(),
-  email: z.string().trim().toLowerCase().email(),
+  tenantCode: TenantCodeSchema,
+  email: z.string().trim().toLowerCase().email('Địa chỉ email không hợp lệ.'),
   password: z.string().min(8).max(128),
   rememberMe: z.boolean().default(false),
   mfaTotpCode: z.string().regex(/^\d{6}$/).optional(),
 });
 export type LoginAuthDto = z.infer<typeof LoginAuthSchema>;
+
+export const UpdateMyProfileSchema = z.object({
+  fullName: z.string().trim().min(2, 'Họ và tên tối thiểu 2 ký tự.').max(200),
+});
+export type UpdateMyProfileDto = z.infer<typeof UpdateMyProfileSchema>;
+
+export const ChangeMyPasswordSchema = z.object({
+  currentPassword: z.string().min(8, 'Vui lòng nhập mật khẩu hiện tại.').max(128),
+  newPassword: StrongPasswordSchema,
+});
+export type ChangeMyPasswordDto = z.infer<typeof ChangeMyPasswordSchema>;
 
 export const ForgotPasswordOtpSchema = z.object({
   email: GmailAddressSchema,
@@ -475,6 +513,8 @@ export const UpdateSystemModuleSchema = z
 export type UpdateSystemModuleDto = z.infer<typeof UpdateSystemModuleSchema>;
 
 export const CreateManualAuditLogSchema = z.object({
+  targetTenantId: z.string().uuid().optional(),
+  logScope: z.enum(['USER', 'ORGANIZATION', 'SYSTEM']).default('SYSTEM'),
   entityType: z.string().trim().min(2).max(64),
   entityId: z.string().trim().min(1).max(128).default('SYSTEM'),
   action: z.string().trim().min(2).max(64),
@@ -482,6 +522,12 @@ export const CreateManualAuditLogSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 export type CreateManualAuditLogDto = z.infer<typeof CreateManualAuditLogSchema>;
+
+export const UpdateOrganizationStatusSchema = z.object({
+  isActive: z.boolean(),
+  reason: z.string().trim().max(500).optional(),
+});
+export type UpdateOrganizationStatusDto = z.infer<typeof UpdateOrganizationStatusSchema>;
 
 // ============================================================================
 // 4. STATE MACHINE HELPER & ALLOWED TRANSITIONS

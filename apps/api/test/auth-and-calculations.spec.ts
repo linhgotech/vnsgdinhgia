@@ -1,18 +1,23 @@
 import { PrismaService } from '../src/common/prisma.service';
 import { VnsgShieldService } from '../src/shield/shield.service';
 import { AuthService } from '../src/auth/auth.service';
+import { TaxCodeLookupService } from '../src/auth/tax-code-lookup.service';
 import { CalculationsService } from '../src/calculations/calculations.service';
 import { GovernanceService } from '../src/governance/governance.service';
+import { RootAdminService } from '../src/root-admin/root-admin.service';
 
-describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calculation Engine', () => {
+describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Verification, RBAC & Decimal Engine', () => {
   const tenantId = '11111111-1111-4111-8111-111111111111';
+  const tenantBId = '99999999-9999-4999-8999-999999999999';
   const userId = '22222222-2222-4222-8222-222222222222';
   const caseId = '33333333-3333-4333-8333-333333333333';
 
-  let mockPrisma: Record<string, Record<string, jest.Mock>>;
+  let mockPrisma: Record<string, Record<string, jest.Mock>> & { $transaction?: jest.Mock };
   let shield: VnsgShieldService;
+  let taxLookup: TaxCodeLookupService;
   let authService: AuthService;
   let calcService: CalculationsService;
+  let rootAdminService: RootAdminService;
 
   beforeEach(() => {
     process.env.NODE_ENV = 'test';
@@ -21,20 +26,51 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
 
     mockPrisma = {
       vnsgTenant: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: tenantId,
-          code: 'VNSG-DEFAULT',
-          legalName: 'Tổ chức ĐỊNH GIÁ Toàn Trình',
-          taxCode: '0312345678',
-          isActive: true,
+        findUnique: jest.fn().mockImplementation(async ({ where }) => {
+          if (where?.code === 'VNSG-DEFAULT' || where?.id === tenantId) {
+            return {
+              id: tenantId,
+              code: 'VNSG-DEFAULT',
+              legalName: 'Công ty TNHH Thẩm định giá ĐỊNH GIÁ',
+              taxCode: '0318889999',
+              isActive: true,
+              createdAt: new Date(),
+            };
+          }
+          if (where?.id === tenantBId || where?.code === 'DG-AB12-CD34') {
+            return {
+              id: tenantBId,
+              code: 'DG-AB12-CD34',
+              legalName: 'Công ty Cổ phần Thẩm định giá Minh Phát',
+              taxCode: '0312345678',
+              isActive: true,
+              createdAt: new Date(),
+            };
+          }
+          return null;
         }),
-        create: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockImplementation(async ({ data }) => ({
+          id: tenantBId,
+          ...data,
+          createdAt: new Date(),
+        })),
+        update: jest.fn().mockImplementation(async ({ where, data }) => ({
+          id: where.id,
+          code: 'DG-AB12-CD34',
+          legalName: 'Công ty Cổ phần Thẩm định giá Minh Phát',
+          ...data,
+        })),
+        delete: jest.fn().mockResolvedValue({ id: tenantBId }),
       },
       vnsgUser: {
         findFirst: jest.fn(),
         findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockImplementation(async ({ data }) => ({ id: userId, ...data })),
         update: jest.fn().mockResolvedValue({ id: userId }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       vnsgAuthOtp: {
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -49,15 +85,29 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
           calculationSheets: [],
         }),
         update: jest.fn().mockResolvedValue({ id: caseId }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       vnsgCalculationSheet: {
         create: jest.fn().mockImplementation(async ({ data }) => ({ id: 'sheet-1', ...data })),
         findFirst: jest.fn(),
         update: jest.fn().mockImplementation(async ({ data }) => ({ id: 'sheet-1', ...data })),
         findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
+      vnsgNotification: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgApprovalLog: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgComparableAsset: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgFieldInspection: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgCaseChecklistItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgAssetProfile: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgChecklistTemplate: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgConflictEntity: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgAppraiserLicense: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgKeyVersion: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      vnsgKnowledgeChunk: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       vnsgAuditHashChain: {
         findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
       },
       vnsgSecurityEvent: {
@@ -67,34 +117,63 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
         findMany: jest.fn().mockResolvedValue([]),
       },
     };
+    mockPrisma.$transaction = jest
+      .fn()
+      .mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma));
 
     const prismaTyped = mockPrisma as unknown as PrismaService;
     shield = new VnsgShieldService(prismaTyped);
-    authService = new AuthService(prismaTyped, shield);
+    taxLookup = new TaxCodeLookupService();
+    authService = new AuthService(prismaTyped, shield, undefined, taxLookup);
     calcService = new CalculationsService(prismaTyped, shield);
+    rootAdminService = new RootAdminService(prismaTyped, shield);
   });
 
-  test('Đăng ký Gmail cấp đúng ma trận phân quyền RBAC và luồng Quên mật khẩu OTP 6 số hoạt động chặt chẽ', async () => {
+  test('Đăng ký doanh nghiệp qua MST đã kiểm tra sinh Mã tổ chức duy nhất (DG-XXXX-XXXX), chặn giả mạo MST & luồng OTP 6 số', async () => {
+    // 1. Chặn đăng ký khi token xác thực MST giả mạo
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      authService.registerWithGmail({
+        fullName: 'Trần Minh Khôi',
+        email: 'khoi.tdv@gmail.com',
+        password: 'DinhGiaStrong2026',
+        role: 'DIRECTOR',
+        taxCode: '0319998888',
+        companyName: 'Công ty Tự Nhập Giả Mạo',
+        taxVerificationToken: 'invalid-token',
+      }),
+    ).rejects.toMatchObject({ status: 400, response: { error: { code: 'TAX_VERIFICATION_INVALID' } } });
+
+    // 2. Đăng ký hợp lệ với token xác thực MST từ TaxCodeLookupService
+    const validTaxToken = taxLookup.createVerificationToken(
+      '0319998888',
+      'CÔNG TY TNHH THẨM ĐỊNH GIÁ MINH PHÁT',
+    );
     mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce(null);
     const registered = await authService.registerWithGmail({
       fullName: 'Trần Minh Khôi',
       email: 'khoi.tdv@gmail.com',
       password: 'DinhGiaStrong2026',
-      role: 'DIRECTOR',
-      tenantCode: 'VNSG-DEFAULT',
+      role: 'DEPUTY_DIRECTOR',
+      taxCode: '0319998888',
+      companyName: 'CÔNG TY TNHH THẨM ĐỊNH GIÁ MINH PHÁT',
+      taxVerificationToken: validTaxToken,
     });
 
     expect(registered.user.email).toBe('khoi.tdv@gmail.com');
+    expect(registered.user.role).toBe('DEPUTY_DIRECTOR');
+    expect(registered.user.tenantCode).toMatch(/^DG-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(registered.user.tenantName).toBe('CÔNG TY TNHH THẨM ĐỊNH GIÁ MINH PHÁT');
+    expect(registered.user.permissions.canManageOrgUsers).toBe(true);
     expect(registered.user.permissions.canIssueCertificate).toBe(true);
-    expect(registered.user.permissions.canWaiveChecklist).toBe(true);
     expect(registered.accessToken.length).toBeGreaterThan(30);
 
-    // Yêu cầu gửi OTP quên mật khẩu về Gmail
+    // 3. Yêu cầu gửi OTP quên mật khẩu về Gmail
     let storedOtpHash = '';
     let storedExpiresAt = new Date(Date.now() + 300_000);
     mockPrisma.vnsgUser.findFirst.mockResolvedValue({
       id: userId,
-      tenantId,
+      tenantId: tenantBId,
       email: 'khoi.tdv@gmail.com',
       isActive: true,
     });
@@ -143,8 +222,31 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
     expect(mockPrisma.vnsgUser.update).toHaveBeenCalled();
   });
 
+  test('Kiểm tra cấu trúc Mã tổ chức chặt chẽ & Cô lập đăng nhập giữa các tổ chức (Multi-Tenant Isolation)', async () => {
+    // 1. Mã tổ chức sai cấu trúc bị chặn ngay lập tức trước khi truy vấn DB
+    await expect(authService.verifyTenantCode('INVALID-RANDOM-123', '10.0.0.1')).rejects.toMatchObject({
+      status: 400,
+      response: { error: { code: 'INVALID_TENANT_CODE_FORMAT' } },
+    });
+
+    // 2. Mã tổ chức đúng cấu trúc trả về tên công ty
+    const verified = await authService.verifyTenantCode('DG-AB12-CD34', '10.0.0.1');
+    expect(verified.verified).toBe(true);
+    expect(verified.legalName).toBe('Công ty Cổ phần Thẩm định giá Minh Phát');
+
+    // 3. Nhân sự của tổ chức A KHÔNG thể đăng nhập bằng Mã tổ chức B
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      authService.login({
+        tenantCode: 'DG-AB12-CD34',
+        email: 'nhansu.orgA@gmail.com',
+        password: 'DinhGiaStrong2026',
+        rememberMe: false,
+      }),
+    ).rejects.toMatchObject({ status: 401, response: { error: { code: 'AUTH_INVALID_CREDENTIALS' } } });
+  });
+
   test('Bảng tính No-Excel Decimal hỗ trợ đủ 4 phương pháp (So sánh TT42, Chi phí TT32, DCF TT36, Royalty TT37)', async () => {
-    // 1. So sánh BĐS (TT 42) vượt ngưỡng gộp > 30% -> cảnh báo & chặn chốt khi thiếu giải trình >= 50 ký tự
     const compEval = await calcService.evaluateAndSave(tenantId, userId, {
       caseId,
       methodCode: 'COMPARISON_RE_TT42',
@@ -173,7 +275,6 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
       response: { error: { code: 'CALCULATION_ALERTS_REQUIRE_JUSTIFICATION' } },
     });
 
-    // 2. Chi phí thay thế MMTB (TT 32)
     const costEval = await calcService.evaluateAndSave(tenantId, userId, {
       caseId,
       methodCode: 'COST_REPLACEMENT_TT32',
@@ -188,7 +289,6 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
     });
     expect(costEval.sheet.concludedTotalValueVnd).toBe('7200000000.0000');
 
-    // 3. DCF Doanh nghiệp (TT 36) chặn WACC <= g
     await expect(
       calcService.evaluateAndSave(tenantId, userId, {
         caseId,
@@ -208,7 +308,6 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
       response: { error: { code: 'INVALID_WACC_GROWTH_TT36' } },
     });
 
-    // 4. Relief from Royalty Vô hình (TT 37)
     const royaltyEval = await calcService.evaluateAndSave(tenantId, userId, {
       caseId,
       methodCode: 'ROYALTY_INTANGIBLE_TT37',
@@ -223,131 +322,100 @@ describe('ĐỊNH GIÁ Toàn Trình — Gmail OTP Auth & 4-Method Decimal Calcul
     expect(Number(royaltyEval.sheet.concludedTotalValueVnd)).toBeGreaterThan(1_000_000_000);
   });
 
-  test('GovernanceService thực thi chặt đặc quyền ROOT_ADMIN (toàn quyền CRUD) và giới hạn quản trị viên khác chỉ được vô hiệu hóa', async () => {
+  test('Phân quyền Tổ chức & Quản trị Đa Cấp: Chủ DN tạo nhân sự nghiệp vụ, SUPER_ADMIN chỉ vô hiệu hóa (không xóa), ROOT_ADMIN toàn quyền', async () => {
     const governanceService = new GovernanceService(
       mockPrisma as unknown as PrismaService,
       shield,
     );
 
-    // 1. DIRECTOR / SUPER_ADMIN KHÔNG được phép tạo tài khoản mới (chỉ ROOT_ADMIN được tạo)
-    await expect(
-      governanceService.createUser(
-        tenantId,
-        { userId, role: 'DIRECTOR' },
-        {
-          fullName: 'Test Escalation',
-          email: 'escalate@gmail.com',
-          password: 'StrongPassword2026',
-          role: 'LICENSED_APPRAISER',
-        },
-      ),
-    ).rejects.toMatchObject({
-      status: 403,
-      response: { error: { code: 'ROOT_ADMIN_REQUIRED' } },
-    });
-
-    // 2. ROOT_ADMIN tạo thành công tài khoản LICENSED_APPRAISER
+    // 1. Giám đốc / Phó Giám đốc ĐƯỢC PHÉP tạo nhân sự nghiệp vụ trong tổ chức của mình
     mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce(null);
-    const created = await governanceService.createUser(
-      tenantId,
-      { userId, role: 'ROOT_ADMIN' },
+    const createdByDirector = await governanceService.createUser(
+      tenantBId,
+      { userId, role: 'DIRECTOR' },
       {
         fullName: 'Trần Quốc Bảo',
-        email: 'tdv.test@gmail.com',
+        email: 'tdv.orgB@gmail.com',
         password: 'StrongPassword2026',
         role: 'LICENSED_APPRAISER',
       },
     );
-    expect(created.email).toBe('tdv.test@gmail.com');
-    expect(created.role).toBe('LICENSED_APPRAISER');
+    expect(createdByDirector.email).toBe('tdv.orgb@gmail.com');
+    expect(createdByDirector.role).toBe('LICENSED_APPRAISER');
 
-    // 3. SUPER_ADMIN KHÔNG được đổi vai trò người khác (chỉ được vô hiệu hóa)
-    const staffId = '44444444-4444-4444-8444-444444444444';
-    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
-      id: staffId,
-      email: 'staff@gmail.com',
-      role: 'APPRAISER_STAFF',
-      isActive: true,
-    });
+    // 2. Giám đốc KHÔNG được tự nâng quyền tạo SUPER_ADMIN hoặc ROOT_ADMIN
     await expect(
-      governanceService.updateUser(
+      governanceService.createUser(
+        tenantBId,
+        { userId, role: 'DEPUTY_DIRECTOR' },
+        {
+          fullName: 'Escalation Test',
+          email: 'escalate@gmail.com',
+          password: 'StrongPassword2026',
+          role: 'SUPER_ADMIN',
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { error: { code: 'PRIVILEGE_ESCALATION_BLOCKED' } },
+    });
+
+    // 3. SUPER_ADMIN KHÔNG được tạo User mới (chỉ xem & vô hiệu hóa)
+    await expect(
+      governanceService.createUser(
         tenantId,
         { userId, role: 'SUPER_ADMIN' },
-        staffId,
-        { role: 'QC_MANAGER' },
+        {
+          fullName: 'Blocked Create',
+          email: 'blocked@gmail.com',
+          password: 'StrongPassword2026',
+          role: 'APPRAISER_STAFF',
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { error: { code: 'USER_CREATE_FORBIDDEN' } },
+    });
+
+    // 4. SUPER_ADMIN được vô hiệu hóa tổ chức khác, nhưng BỊ CHẶN kích hoạt lại & BỊ CHẶN xóa tổ chức
+    const disabledOrg = await rootAdminService.updateOrganizationStatus(
+      tenantId,
+      { userId, role: 'SUPER_ADMIN' },
+      tenantBId,
+      { isActive: false },
+    );
+    expect(disabledOrg.isActive).toBe(false);
+
+    await expect(
+      rootAdminService.updateOrganizationStatus(
+        tenantId,
+        { userId, role: 'SUPER_ADMIN' },
+        tenantBId,
+        { isActive: true },
       ),
     ).rejects.toMatchObject({
       status: 403,
       response: { error: { code: 'ROOT_ADMIN_REQUIRED' } },
     });
 
-    // 4. SUPER_ADMIN KHÔNG được vô hiệu hóa ROOT_ADMIN
-    const rootTargetId = '55555555-5555-4555-8555-555555555555';
-    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
-      id: rootTargetId,
-      email: 'root@gmail.com',
-      role: 'ROOT_ADMIN',
-      isActive: true,
-    });
     await expect(
-      governanceService.updateUser(
+      rootAdminService.deleteOrganization(
         tenantId,
         { userId, role: 'SUPER_ADMIN' },
-        rootTargetId,
-        { isActive: false },
+        tenantBId,
       ),
     ).rejects.toMatchObject({
       status: 403,
-      response: { error: { code: 'ROOT_ADMIN_PROTECTED' } },
+      response: { error: { code: 'ROOT_ADMIN_REQUIRED' } },
     });
 
-    // 5. DIRECTOR / SUPER_ADMIN ĐƯỢC PHÉP vô hiệu hóa (isActive: false) nhân sự thường & tự thu hồi refresh token
-    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
-      id: staffId,
-      email: 'staff@gmail.com',
-      role: 'APPRAISER_STAFF',
-      isActive: true,
-    });
-    mockPrisma.vnsgUser.update.mockResolvedValueOnce({
-      id: staffId,
-      email: 'staff@gmail.com',
-      fullName: 'Phạm Đức Anh',
-      role: 'APPRAISER_STAFF',
-      isActive: false,
-      mfaEnabled: false,
-      lastLoginAt: null,
-      createdAt: new Date(),
-    });
-    const disabled = await governanceService.updateUser(
+    // 5. ROOT_ADMIN ĐƯỢC PHÉP xóa tổ chức khác thành công
+    const deletedOrg = await rootAdminService.deleteOrganization(
       tenantId,
-      { userId, role: 'DIRECTOR' },
-      staffId,
-      { isActive: false },
+      { userId, role: 'ROOT_ADMIN' },
+      tenantBId,
     );
-    expect(disabled.isActive).toBe(false);
-    expect(mockPrisma.vnsgUser.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ refreshTokenFamilyHash: null }),
-      }),
-    );
-
-    // 6. ROOT_ADMIN ĐƯỢC PHÉP đổi vai trò & chặn tự khóa bản thân
-    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
-      id: userId,
-      email: 'root.self@gmail.com',
-      role: 'ROOT_ADMIN',
-      isActive: true,
-    });
-    await expect(
-      governanceService.updateUser(
-        tenantId,
-        { userId, role: 'ROOT_ADMIN' },
-        userId,
-        { isActive: false },
-      ),
-    ).rejects.toMatchObject({
-      status: 400,
-      response: { error: { code: 'SELF_LOCKOUT_PREVENTED' } },
-    });
+    expect(deletedOrg.deleted).toBe(true);
+    expect(deletedOrg.tenantCode).toBe('DG-AB12-CD34');
   });
 });

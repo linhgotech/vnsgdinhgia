@@ -35,7 +35,12 @@ export class ChecklistsService {
     }
 
     if (dto.status === 'WAIVED_BY_DIRECTOR') {
-      if (actorRole !== 'DIRECTOR' && actorRole !== 'SUPER_ADMIN' && actorRole !== 'ROOT_ADMIN') {
+      if (
+        actorRole !== 'DIRECTOR' &&
+        actorRole !== 'DEPUTY_DIRECTOR' &&
+        actorRole !== 'SUPER_ADMIN' &&
+        actorRole !== 'ROOT_ADMIN'
+      ) {
         throw new VnsgDomainException(
           HttpStatus.FORBIDDEN,
           'DIRECTOR_ROLE_REQUIRED',

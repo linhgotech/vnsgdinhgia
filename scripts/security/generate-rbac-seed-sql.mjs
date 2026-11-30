@@ -72,7 +72,7 @@ const RBAC_USER_DEFINITIONS = [
     roleVi: 'Quản trị Hệ thống Cấp cao',
     email: 'admin.dinhgia@gmail.com',
     fullName: 'Quản trị Hệ thống ĐỊNH GIÁ',
-    scopeVi: 'Giám sát vận hành đa tổ chức & Chỉ có quyền Vô hiệu hóa tài khoản nhân sự',
+    scopeVi: 'Xem toàn bộ tổ chức, thành viên, hồ sơ từng tổ chức & Vô hiệu hóa (không có quyền xóa)',
   },
   {
     key: 'director',
@@ -81,7 +81,16 @@ const RBAC_USER_DEFINITIONS = [
     roleVi: 'Giám đốc Doanh nghiệp TĐG',
     email: 'giamdoc.dinhgia@gmail.com',
     fullName: 'Nguyễn Hoàng Minh (Giám đốc TĐG)',
-    scopeVi: 'Ký số Tầng 3, Phát hành Chứng thư QR, Miễn trừ có điều kiện & Chỉ có quyền Vô hiệu hóa User',
+    scopeVi: 'Chủ DN: Tạo nhân sự thuộc tổ chức, Ký số Tầng 3, Phát hành Chứng thư QR & Vô hiệu hóa User',
+  },
+  {
+    key: 'deputy_director',
+    roleTag: 'PhoGiamDoc',
+    role: 'DEPUTY_DIRECTOR',
+    roleVi: 'Phó Giám đốc Doanh nghiệp TĐG',
+    email: 'phogiamdoc.dinhgia@gmail.com',
+    fullName: 'Phạm Hoàng Nam (Phó Giám đốc TĐG)',
+    scopeVi: 'Ban Giám đốc: Tạo nhân sự thuộc tổ chức, Điều hành hồ sơ 7 giai đoạn & Ký số Chứng thư',
   },
   {
     key: 'licensed_appraiser',
@@ -274,6 +283,7 @@ DECLARE
   v_root_admin_id uuid;
   v_super_admin_id uuid;
   v_director_id uuid;
+  v_deputy_director_id uuid;
   v_licensed_appraiser_id uuid;
   v_qc_manager_id uuid;
   v_appraiser_staff_id uuid;
@@ -472,11 +482,12 @@ ORDER BY CASE u.role
   WHEN 'ROOT_ADMIN' THEN 0
   WHEN 'SUPER_ADMIN' THEN 1
   WHEN 'DIRECTOR' THEN 2
-  WHEN 'LICENSED_APPRAISER' THEN 3
-  WHEN 'QC_MANAGER' THEN 4
-  WHEN 'APPRAISER_STAFF' THEN 5
-  WHEN 'CS_ADMIN' THEN 6
-  WHEN 'CLIENT_BANK' THEN 7
+  WHEN 'DEPUTY_DIRECTOR' THEN 3
+  WHEN 'LICENSED_APPRAISER' THEN 4
+  WHEN 'QC_MANAGER' THEN 5
+  WHEN 'APPRAISER_STAFF' THEN 6
+  WHEN 'CS_ADMIN' THEN 7
+  WHEN 'CLIENT_BANK' THEN 8
   ELSE 99
 END;
 `;
