@@ -1,7 +1,12 @@
 import { PrismaService } from '../src/common/prisma.service';
 import { VnsgShieldService } from '../src/shield/shield.service';
 import { AuthService } from '../src/auth/auth.service';
-import { TaxCodeLookupService } from '../src/auth/tax-code-lookup.service';
+import { AuthCaptchaService } from '../src/auth/auth-captcha.service';
+import {
+  evaluateValuationSectorEligibility,
+  TaxCodeLookupService,
+  VALUATION_TAX_REJECT_MESSAGE,
+} from '../src/auth/tax-code-lookup.service';
 import { CalculationsService } from '../src/calculations/calculations.service';
 import { GovernanceService } from '../src/governance/governance.service';
 import { RootAdminService } from '../src/root-admin/root-admin.service';
@@ -15,6 +20,7 @@ describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Veri
   let mockPrisma: Record<string, Record<string, jest.Mock>> & { $transaction?: jest.Mock };
   let shield: VnsgShieldService;
   let taxLookup: TaxCodeLookupService;
+  let captchaService: AuthCaptchaService;
   let authService: AuthService;
   let calcService: CalculationsService;
   let rootAdminService: RootAdminService;
@@ -124,7 +130,8 @@ describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Veri
     const prismaTyped = mockPrisma as unknown as PrismaService;
     shield = new VnsgShieldService(prismaTyped);
     taxLookup = new TaxCodeLookupService();
-    authService = new AuthService(prismaTyped, shield, undefined, taxLookup);
+    captchaService = new AuthCaptchaService();
+    authService = new AuthService(prismaTyped, shield, undefined, taxLookup, captchaService);
     calcService = new CalculationsService(prismaTyped, shield);
     rootAdminService = new RootAdminService(prismaTyped, shield);
   });
@@ -222,28 +229,148 @@ describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Veri
     expect(mockPrisma.vnsgUser.update).toHaveBeenCalled();
   });
 
-  test('Kiểm tra cấu trúc Mã tổ chức chặt chẽ & Cô lập đăng nhập giữa các tổ chức (Multi-Tenant Isolation)', async () => {
-    // 1. Mã tổ chức sai cấu trúc bị chặn ngay lập tức trước khi truy vấn DB
-    await expect(authService.verifyTenantCode('INVALID-RANDOM-123', '10.0.0.1')).rejects.toMatchObject({
-      status: 400,
-      response: { error: { code: 'INVALID_TENANT_CODE_FORMAT' } },
+  test('Đăng nhập tự động định tuyến theo Tổ chức (không cần nhập Mã tổ chức) & Khóa 5s + CAPTCHA sau 3 lần sai', async () => {
+    const validHash = shield.crypto.hashPassword('DinhGiaStrong2026');
+    const orgB = {
+      id: tenantBId,
+      code: 'DG-AB12-CD34',
+      legalName: 'Công ty Cổ phần Thẩm định giá Minh Phát',
+      taxCode: '0312345678',
+      isActive: true,
+    };
+
+    // 1. Đăng nhập chỉ cần Gmail + Mật khẩu -> tự động nhận diện Tổ chức B
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
+      id: userId,
+      tenantId: tenantBId,
+      email: 'nhansu.minhphat@gmail.com',
+      fullName: 'Nguyễn Văn B',
+      role: 'APPRAISER_STAFF',
+      passwordHash: validHash,
+      mfaEnabled: false,
+      mfaSecretEncrypted: null,
+      isActive: true,
+      tenant: orgB,
     });
-
-    // 2. Mã tổ chức đúng cấu trúc trả về tên công ty
-    const verified = await authService.verifyTenantCode('DG-AB12-CD34', '10.0.0.1');
-    expect(verified.verified).toBe(true);
-    expect(verified.legalName).toBe('Công ty Cổ phần Thẩm định giá Minh Phát');
-
-    // 3. Nhân sự của tổ chức A KHÔNG thể đăng nhập bằng Mã tổ chức B
-    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce(null);
-    await expect(
-      authService.login({
-        tenantCode: 'DG-AB12-CD34',
-        email: 'nhansu.orgA@gmail.com',
+    const loginOk = await authService.login(
+      {
+        email: 'nhansu.minhphat@gmail.com',
         password: 'DinhGiaStrong2026',
         rememberMe: false,
-      }),
-    ).rejects.toMatchObject({ status: 401, response: { error: { code: 'AUTH_INVALID_CREDENTIALS' } } });
+      },
+      '10.10.0.1',
+    );
+    expect(loginOk.user.tenantId).toBe(tenantBId);
+    expect(loginOk.user.tenantCode).toBe('DG-AB12-CD34');
+    expect(loginOk.user.tenantName).toBe('Công ty Cổ phần Thẩm định giá Minh Phát');
+
+    // 2. Nhập sai 3 lần liên tiếp -> khóa 5s + bật bắt buộc CAPTCHA
+    const attackerIp = '10.10.0.99';
+    mockPrisma.vnsgUser.findFirst.mockResolvedValue({
+      id: userId,
+      tenantId: tenantBId,
+      email: 'nhansu.minhphat@gmail.com',
+      fullName: 'Nguyễn Văn B',
+      role: 'APPRAISER_STAFF',
+      passwordHash: validHash,
+      mfaEnabled: false,
+      mfaSecretEncrypted: null,
+      isActive: true,
+      tenant: orgB,
+    });
+
+    for (let i = 1; i <= 2; i += 1) {
+      await expect(
+        authService.login(
+          { email: 'nhansu.minhphat@gmail.com', password: 'WrongPassword123', rememberMe: false },
+          attackerIp,
+        ),
+      ).rejects.toMatchObject({ status: 401, response: { error: { code: 'AUTH_INVALID_CREDENTIALS' } } });
+    }
+
+    // Lần sai thứ 3 kích hoạt khóa 5 giây + captchaRequired: true
+    await expect(
+      authService.login(
+        { email: 'nhansu.minhphat@gmail.com', password: 'WrongPassword123', rememberMe: false },
+        attackerIp,
+      ),
+    ).rejects.toMatchObject({
+      status: 401,
+      response: {
+        error: {
+          code: 'AUTH_INVALID_CREDENTIALS',
+          details: { failedAttempts: 3, lockSeconds: 5, captchaRequired: true },
+        },
+      },
+    });
+
+    // Thử ngay trong lúc đang khóa 5s -> bị chặn 429 AUTH_TEMP_LOCKED
+    await expect(
+      authService.login(
+        { email: 'nhansu.minhphat@gmail.com', password: 'DinhGiaStrong2026', rememberMe: false },
+        attackerIp,
+      ),
+    ).rejects.toMatchObject({ status: 429, response: { error: { code: 'AUTH_TEMP_LOCKED' } } });
+
+    // 3. Kiểm chứng CAPTCHA single-use ký HMAC-SHA256
+    const challenge = captchaService.generateChallenge();
+    expect(challenge.svgDataUri.startsWith('data:image/svg+xml;base64,')).toBe(true);
+    expect(challenge.testCode).toMatch(/^[A-Z0-9]{5}$/);
+    expect(captchaService.verifyChallenge(challenge.captchaToken, 'WRONG')).toBe(false);
+    expect(captchaService.verifyChallenge(challenge.captchaToken, challenge.testCode!)).toBe(true);
+    // Không thể replay lại mã CAPTCHA đã dùng
+    expect(captchaService.verifyChallenge(challenge.captchaToken, challenge.testCode!)).toBe(false);
+  });
+
+  test('Kiểm tra lĩnh vực Thẩm định giá cho Mã số thuế TĐG & Khóa đếm ngược 15 giây chống spam', async () => {
+    // 1. Doanh nghiệp có tên Thẩm định giá -> Đạt
+    expect(
+      evaluateValuationSectorEligibility({
+        companyName: 'CÔNG TY CỔ PHẦN THẨM ĐỊNH GIÁ HOÀNG QUÂN',
+        statusText: 'Đang hoạt động',
+      }).eligible,
+    ).toBe(true);
+
+    // 2. Doanh nghiệp kiểm toán/tư vấn có ngành nghề Hoạt động thẩm định giá -> Đạt
+    expect(
+      evaluateValuationSectorEligibility({
+        companyName: 'CÔNG TY TNHH KIỂM TOÁN VÀ TƯ VẤN ABC',
+        statusText: 'Đang hoạt động',
+        businessLinesText: '6920 Hoạt động kế toán; 7490 Chi tiết: Hoạt động thẩm định giá',
+      }).eligible,
+    ).toBe(true);
+
+    // 3. Doanh nghiệp KHÔNG hoạt động Thẩm định giá -> Chặn
+    expect(
+      evaluateValuationSectorEligibility({
+        companyName: 'CÔNG TY CỔ PHẦN SỮA VIỆT NAM',
+        statusText: 'Đang hoạt động',
+        businessLinesText: '1050 Chế biến sữa và các sản phẩm từ sữa',
+      }).eligible,
+    ).toBe(false);
+
+    // 4. Doanh nghiệp đã ngừng hoạt động -> Chặn
+    expect(
+      evaluateValuationSectorEligibility({
+        companyName: 'CÔNG TY TNHH THẨM ĐỊNH GIÁ ĐÃ GIẢI THỂ',
+        statusText: 'Người nộp thuế ngừng hoạt động nhưng chưa hoàn thành thủ tục đóng MST',
+      }).eligible,
+    ).toBe(false);
+
+    // 5. Sai định dạng MST trả đúng thông báo chuẩn & lần bấm kế tiếp trong 15s bị khóa TAX_LOOKUP_COOLDOWN
+    await expect(taxLookup.lookupTaxCode('12345', '10.20.30.40')).rejects.toMatchObject({
+      status: 400,
+      response: {
+        error: {
+          code: 'TAX_CODE_INVALID_OR_NON_VALUATION',
+          message: VALUATION_TAX_REJECT_MESSAGE,
+        },
+      },
+    });
+    await expect(taxLookup.lookupTaxCode('0312345678', '10.20.30.40')).rejects.toMatchObject({
+      status: 429,
+      response: { error: { code: 'TAX_LOOKUP_COOLDOWN' } },
+    });
   });
 
   test('Bảng tính No-Excel Decimal hỗ trợ đủ 4 phương pháp (So sánh TT42, Chi phí TT32, DCF TT36, Royalty TT37)', async () => {

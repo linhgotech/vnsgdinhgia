@@ -3,14 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
-import { CheckCircle2, Sparkles } from 'lucide-react';
+import { Building2, CheckCircle2, Sparkles } from 'lucide-react';
+import { useVnsgSessionStore } from '@/hooks/use-rbac';
 import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import { registerApiProgressHook } from '@/lib/api-client';
 
 /**
- * Màn hình khởi động & chuyển phiên chuyên nghiệp (Zero-Flash):
+ * Màn hình khởi động & chuyển phiên chuyên nghiệp (Zero-Flash + Cá thể hóa Tổ chức):
  * - Logo Rồng Vàng tỏa hào quang ánh kim
  * - Thanh progress bar chạy mượt mà đúng 2.5 giây
+ * - Hiển thị ĐỊNH GIÁ + Slogan Tự Động Toàn Trình + Tên Tổ chức nổi bật của User
  * - Nếu có waitForPath (VD: /dashboard), chỉ fade-out SAU KHI /dashboard đã mount xong phía dưới
  *   nên tuyệt đối không bao giờ bị chớp lại màn hình đăng nhập!
  */
@@ -19,13 +21,17 @@ export function DragonSplashOverlay() {
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
 
+  const sessionTenantName = useVnsgSessionStore((s) => s.user?.tenantName ?? null);
   const splashOpen = useUiTransitionStore((s) => s.splashOpen);
   const splashKey = useUiTransitionStore((s) => s.splashKey);
   const splashDurationMs = useUiTransitionStore((s) => s.splashDurationMs);
   const splashNoticeText = useUiTransitionStore((s) => s.splashNoticeText);
   const splashNoticeTone = useUiTransitionStore((s) => s.splashNoticeTone);
+  const splashOrganizationName = useUiTransitionStore((s) => s.splashOrganizationName);
   const splashWaitForPath = useUiTransitionStore((s) => s.splashWaitForPath);
   const closeSplash = useUiTransitionStore((s) => s.closeSplash);
+
+  const displayedOrgName = splashOrganizationName || sessionTenantName;
 
   const [progress, setProgress] = useState(0);
   const [barFinished, setBarFinished] = useState(false);
@@ -71,7 +77,6 @@ export function DragonSplashOverlay() {
       return () => window.clearTimeout(t);
     }
 
-    // Fallback an toàn tối đa 2 giây nếu mạng chậm
     const fallbackTimer = window.setTimeout(() => {
       setFadingOut(true);
       window.setTimeout(() => closeSplash(), 200);
@@ -139,19 +144,28 @@ export function DragonSplashOverlay() {
             </div>
           </div>
           <div className="mt-1.5 flex items-center justify-between text-[11px] font-bold text-slate-500">
-            <span>Đang đồng bộ hệ điều hành...</span>
+            <span>Đang đồng bộ không gian làm việc...</span>
             <span className="font-mono text-[#8f6015]">{progress}%</span>
           </div>
         </div>
 
-        {/* Below Progress Bar: Prominent Gold ĐỊNH GIÁ + Framed Tự Động Toàn Trình */}
-        <div className="mt-5 flex flex-col items-center">
+        {/* Below Progress Bar: Prominent Gold ĐỊNH GIÁ + Framed Tự Động Toàn Trình + Personalized Organization Name */}
+        <div className="mt-5 flex w-full flex-col items-center">
           <span className="vnsg-gold-title text-3xl font-black tracking-[0.12em]">
             ĐỊNH GIÁ
           </span>
           <span className="vnsg-slogan-badge mt-2 inline-flex items-center rounded-xl px-3.5 py-1 text-[11px] font-extrabold uppercase tracking-[0.22em]">
             Tự Động Toàn Trình
           </span>
+
+          {displayedOrgName && (
+            <div className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-[#d9b25f]/75 bg-gradient-to-r from-[#fffaf0] via-white to-[#eef4ff] px-4 py-2.5 shadow-[0_8px_22px_rgba(184,130,31,0.16)]">
+              <Building2 className="h-4 w-4 shrink-0 text-[#b8821f]" />
+              <span className="text-xs font-black uppercase tracking-wide text-slate-900">
+                {displayedOrgName}
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>

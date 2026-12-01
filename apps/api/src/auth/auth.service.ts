@@ -18,6 +18,7 @@ import { VnsgDomainException } from '../common/envelope';
 import { VnsgShieldService } from '../shield/shield.service';
 import { GmailMailerService, type OtpMailDeliveryResult } from './gmail-mailer.service';
 import { TaxCodeLookupService } from './tax-code-lookup.service';
+import { AuthCaptchaService } from './auth-captcha.service';
 import { generateBase32Secret, verifyTotpCode } from './totp.util';
 
 export interface RolePermissionMatrix {
@@ -127,6 +128,7 @@ export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
 export class AuthService {
   private readonly mailer: GmailMailerService;
   private readonly taxLookup: TaxCodeLookupService;
+  private readonly captcha: AuthCaptchaService;
   private readonly tenantVerifyHits = new Map<string, number[]>();
 
   constructor(
@@ -134,9 +136,11 @@ export class AuthService {
     private readonly shield: VnsgShieldService,
     @Optional() mailer?: GmailMailerService,
     @Optional() taxLookup?: TaxCodeLookupService,
+    @Optional() captcha?: AuthCaptchaService,
   ) {
     this.mailer = mailer ?? new GmailMailerService();
     this.taxLookup = taxLookup ?? new TaxCodeLookupService();
+    this.captcha = captcha ?? new AuthCaptchaService();
   }
 
   private sha256(value: string): string {
@@ -227,33 +231,58 @@ export class AuthService {
     };
   }
 
-  public async registerWithGmail(input: RegisterGmailDto): Promise<AuthTokenPair> {
+  public async registerWithGmail(input: RegisterGmailDto, sourceIp = 'unknown'): Promise<AuthTokenPair> {
     const emailLower = input.email.trim().toLowerCase();
+    const guardKey = sourceIp !== 'unknown' ? sourceIp : emailLower;
+    this.captcha.assertAllowed('REGISTER', guardKey, input.captchaToken, input.captchaAnswer);
+
     const existingAny = await this.prisma.vnsgUser.findFirst({
       where: { email: emailLower },
     });
     if (existingAny) {
+      const attempt = this.captcha.recordFailure('REGISTER', guardKey);
       throw new VnsgDomainException(
         HttpStatus.CONFLICT,
         'EMAIL_ALREADY_REGISTERED',
         'Địa chỉ Gmail này đã được đăng ký trong hệ thống ĐỊNH GIÁ Tự Động Toàn Trình.',
+        undefined,
+        { ...attempt },
       );
     }
 
     // Xác thực chữ ký kiểm tra mã số thuế từ masothue.com — chống giả mạo tên doanh nghiệp
-    const verifiedTax = this.taxLookup.verifyTokenOrThrow(
-      input.taxVerificationToken,
-      input.taxCode,
-    );
+    let verifiedTax: { taxCode: string; companyName: string };
+    try {
+      verifiedTax = this.taxLookup.verifyTokenOrThrow(
+        input.taxVerificationToken,
+        input.taxCode,
+      );
+    } catch (err) {
+      const attempt = this.captcha.recordFailure('REGISTER', guardKey);
+      if (err instanceof VnsgDomainException) {
+        const resBody = err.getResponse() as { error?: { code?: string; message?: string } };
+        throw new VnsgDomainException(
+          err.getStatus(),
+          resBody.error?.code ?? 'TAX_VERIFICATION_INVALID',
+          resBody.error?.message ?? 'Mã số thuế chưa được xác thực hợp lệ.',
+          undefined,
+          { ...attempt },
+        );
+      }
+      throw err;
+    }
 
     const existingTax = await this.prisma.vnsgTenant.findUnique({
       where: { taxCode: verifiedTax.taxCode },
     });
     if (existingTax) {
+      const attempt = this.captcha.recordFailure('REGISTER', guardKey);
       throw new VnsgDomainException(
         HttpStatus.CONFLICT,
         'TAX_CODE_ALREADY_REGISTERED',
-        `Mã số thuế ${verifiedTax.taxCode} đã đăng ký tổ chức trên hệ thống. Nếu bạn là nhân sự, vui lòng liên hệ Giám đốc/Phó Giám đốc để nhận Mã tổ chức và tài khoản.`,
+        `Mã số thuế ${verifiedTax.taxCode} đã đăng ký tổ chức trên hệ thống. Nếu bạn là nhân sự, vui lòng liên hệ Giám đốc/Phó Giám đốc để được cấp tài khoản.`,
+        undefined,
+        { ...attempt },
       );
     }
 
@@ -311,6 +340,8 @@ export class AuthService {
       },
     });
 
+    this.captcha.resetFailures('REGISTER', guardKey);
+
     return this.issueTokenPair(
       {
         id: createdUser.id,
@@ -328,46 +359,104 @@ export class AuthService {
     );
   }
 
-  public async login(input: LoginAuthDto): Promise<AuthTokenPair> {
+  public async login(input: LoginAuthDto, sourceIp = 'unknown'): Promise<AuthTokenPair> {
     const emailLower = input.email.trim().toLowerCase();
-    const normalizedCode = input.tenantCode.trim().toUpperCase();
+    const guardKey = sourceIp !== 'unknown' ? sourceIp : emailLower;
+    this.captcha.assertAllowed('LOGIN', guardKey, input.captchaToken, input.captchaAnswer);
 
-    const tenant = await this.prisma.vnsgTenant.findUnique({
-      where: { code: normalizedCode },
-    });
-    if (!tenant) {
-      throw new VnsgDomainException(
-        HttpStatus.UNAUTHORIZED,
-        'TENANT_NOT_FOUND',
-        'Mã tổ chức không tồn tại trong hệ thống.',
-      );
+    let tenant:
+      | { id: string; code: string; legalName: string; taxCode: string; isActive: boolean }
+      | null = null;
+    let user:
+      | {
+          id: string;
+          tenantId: string;
+          email: string;
+          fullName: string;
+          role: string;
+          passwordHash: string;
+          mfaEnabled: boolean;
+          mfaSecretEncrypted: string | null;
+          isActive: boolean;
+        }
+      | null = null;
+
+    if (input.tenantCode?.trim()) {
+      const normalizedCode = input.tenantCode.trim().toUpperCase();
+      tenant = await this.prisma.vnsgTenant.findUnique({
+        where: { code: normalizedCode },
+      });
+      if (!tenant) {
+        const attempt = this.captcha.recordFailure('LOGIN', guardKey);
+        throw new VnsgDomainException(
+          HttpStatus.UNAUTHORIZED,
+          'TENANT_NOT_FOUND',
+          'Mã tổ chức không tồn tại trong hệ thống.',
+          undefined,
+          { ...attempt },
+        );
+      }
+      user = await this.prisma.vnsgUser.findUnique({
+        where: { tenantId_email: { tenantId: tenant.id, email: emailLower } },
+      });
+    } else {
+      // Tự động nhận diện Tổ chức từ tài khoản Gmail — người dùng không cần nhớ Mã tổ chức
+      const found = await this.prisma.vnsgUser.findFirst({
+        where: { email: emailLower },
+        include: { tenant: true },
+      });
+      if (found) {
+        user = found;
+        tenant = found.tenant;
+      }
     }
-    if (!tenant.isActive) {
-      throw new VnsgDomainException(
-        HttpStatus.FORBIDDEN,
-        'TENANT_DISABLED',
-        'Tổ chức này đang bị vô hiệu hóa. Vui lòng liên hệ Quản trị hệ thống.',
-      );
-    }
 
-    const user = await this.prisma.vnsgUser.findUnique({
-      where: { tenantId_email: { tenantId: tenant.id, email: emailLower } },
-    });
-
-    if (!user || !user.isActive) {
+    if (!user || !tenant) {
+      const attempt = this.captcha.recordFailure('LOGIN', guardKey);
       throw new VnsgDomainException(
         HttpStatus.UNAUTHORIZED,
         'AUTH_INVALID_CREDENTIALS',
-        'Email, mật khẩu không chính xác hoặc tài khoản không thuộc tổ chức này.',
+        attempt.lockSeconds > 0
+          ? 'Email hoặc mật khẩu không chính xác. Bạn đã nhập sai quá 3 lần — hệ thống khóa 5 giây và yêu cầu xác thực Mã CAPTCHA.'
+          : 'Email hoặc mật khẩu không chính xác.',
+        undefined,
+        { ...attempt },
+      );
+    }
+
+    if (!tenant.isActive) {
+      const attempt = this.captcha.recordFailure('LOGIN', guardKey);
+      throw new VnsgDomainException(
+        HttpStatus.FORBIDDEN,
+        'TENANT_DISABLED',
+        'Tổ chức của bạn đang bị vô hiệu hóa. Vui lòng liên hệ Quản trị hệ thống.',
+        undefined,
+        { ...attempt },
+      );
+    }
+
+    if (!user.isActive) {
+      const attempt = this.captcha.recordFailure('LOGIN', guardKey);
+      throw new VnsgDomainException(
+        HttpStatus.UNAUTHORIZED,
+        'AUTH_ACCOUNT_DISABLED',
+        'Tài khoản của bạn đã bị vô hiệu hóa. Vui lòng liên hệ Ban Giám đốc hoặc Quản trị hệ thống.',
+        undefined,
+        { ...attempt },
       );
     }
 
     const passwordOk = this.shield.crypto.verifyPassword(input.password, user.passwordHash);
     if (!passwordOk) {
+      const attempt = this.captcha.recordFailure('LOGIN', guardKey);
       throw new VnsgDomainException(
         HttpStatus.UNAUTHORIZED,
         'AUTH_INVALID_CREDENTIALS',
-        'Mật khẩu không chính xác.',
+        attempt.lockSeconds > 0
+          ? 'Mật khẩu không chính xác. Bạn đã nhập sai quá 3 lần — hệ thống khóa 5 giây và yêu cầu xác thực Mã CAPTCHA.'
+          : 'Mật khẩu không chính xác.',
+        undefined,
+        { ...attempt },
       );
     }
 
@@ -389,14 +478,19 @@ export class AuthService {
       );
       const totpOk = verifyTotpCode(decryptedSecret, input.mfaTotpCode);
       if (!totpOk) {
+        const attempt = this.captcha.recordFailure('LOGIN', guardKey);
         throw new VnsgDomainException(
           HttpStatus.UNAUTHORIZED,
           'MFA_TOTP_INVALID',
           'Mã xác thực MFA TOTP không hợp lệ hoặc đã hết hạn.',
+          undefined,
+          { ...attempt },
         );
       }
       mfaVerified = true;
     }
+
+    this.captcha.resetFailures('LOGIN', guardKey);
 
     await this.shield.appendAuditRecord({
       tenantId: tenant.id,
@@ -438,16 +532,24 @@ export class AuthService {
     message: string;
   }> {
     const emailLower = input.email.trim().toLowerCase();
+    const guardKey = sourceIp && sourceIp !== 'unknown' ? sourceIp : emailLower;
+    this.captcha.assertAllowed('FORGOT_OTP', guardKey, input.captchaToken, input.captchaAnswer);
+
     const user = await this.prisma.vnsgUser.findFirst({
       where: { email: emailLower, isActive: true },
     });
 
     const expiresMinutes = 5;
     if (!user) {
+      const attempt = this.captcha.recordFailure('FORGOT_OTP', guardKey);
       throw new VnsgDomainException(
         HttpStatus.NOT_FOUND,
         'GMAIL_ACCOUNT_NOT_FOUND',
-        'Không tìm thấy tài khoản nào đăng ký với địa chỉ Gmail này.',
+        attempt.lockSeconds > 0
+          ? 'Không tìm thấy tài khoản Gmail này. Bạn đã nhập sai quá 3 lần — hệ thống khóa 5 giây và yêu cầu xác thực Mã CAPTCHA.'
+          : 'Không tìm thấy tài khoản nào đăng ký với địa chỉ Gmail này.',
+        undefined,
+        { ...attempt },
       );
     }
 
@@ -565,20 +667,43 @@ export class AuthService {
     sourceIp?: string,
   ): Promise<{ reset: boolean; message: string }> {
     const emailLower = input.email.trim().toLowerCase();
-    await this.verifyOtpCode({
-      email: emailLower,
-      otpCode: input.otpCode,
-      purpose: 'RESET_PASSWORD',
-    });
+    const guardKey = sourceIp && sourceIp !== 'unknown' ? sourceIp : emailLower;
+    this.captcha.assertAllowed('FORGOT_OTP', guardKey, input.captchaToken, input.captchaAnswer);
+
+    try {
+      await this.verifyOtpCode({
+        email: emailLower,
+        otpCode: input.otpCode,
+        purpose: 'RESET_PASSWORD',
+      });
+    } catch (err) {
+      const attempt = this.captcha.recordFailure('FORGOT_OTP', guardKey);
+      if (err instanceof VnsgDomainException) {
+        const resBody = err.getResponse() as { error?: { code?: string; message?: string } };
+        throw new VnsgDomainException(
+          err.getStatus(),
+          resBody.error?.code ?? 'OTP_INVALID',
+          attempt.lockSeconds > 0
+            ? `${resBody.error?.message ?? 'Mã OTP không chính xác.'} Đã nhập sai quá 3 lần — hệ thống khóa 5 giây và yêu cầu xác thực Mã CAPTCHA.`
+            : (resBody.error?.message ?? 'Mã OTP không chính xác.'),
+          undefined,
+          { ...attempt },
+        );
+      }
+      throw err;
+    }
 
     const user = await this.prisma.vnsgUser.findFirst({
       where: { email: emailLower, isActive: true },
     });
     if (!user) {
+      const attempt = this.captcha.recordFailure('FORGOT_OTP', guardKey);
       throw new VnsgDomainException(
         HttpStatus.NOT_FOUND,
         'GMAIL_ACCOUNT_NOT_FOUND',
         'Không tìm thấy tài khoản Gmail hợp lệ.',
+        undefined,
+        { ...attempt },
       );
     }
 
@@ -595,6 +720,8 @@ export class AuthService {
       where: { email: emailLower, purpose: 'RESET_PASSWORD', consumedAt: null },
       data: { consumedAt: new Date() },
     });
+
+    this.captcha.resetFailures('FORGOT_OTP', guardKey);
 
     await this.shield.appendAuditRecord({
       tenantId: user.tenantId,

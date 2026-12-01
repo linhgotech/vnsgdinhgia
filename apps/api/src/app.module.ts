@@ -8,6 +8,7 @@ import { AuthService } from './auth/auth.service';
 import { AuthController } from './auth/auth.controller';
 import { GmailMailerService } from './auth/gmail-mailer.service';
 import { TaxCodeLookupService } from './auth/tax-code-lookup.service';
+import { AuthCaptchaService } from './auth/auth-captcha.service';
 import { StateMachineService } from './cases/state-machine.service';
 import { CasesService } from './cases/cases.service';
 import { CasesController } from './cases/cases.controller';
@@ -58,6 +59,7 @@ import { RootAdminController } from './root-admin/root-admin.controller';
     RootAdminService,
     GmailMailerService,
     TaxCodeLookupService,
+    AuthCaptchaService,
     AuthService,
     StateMachineService,
     CasesService,

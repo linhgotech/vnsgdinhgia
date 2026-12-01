@@ -301,15 +301,19 @@ export const RegisterGmailSchema = z.object({
   taxCode: TaxCodeSchema,
   companyName: z.string().trim().min(2, 'Vui lòng bấm Kiểm tra Mã số thuế để tải Tên Doanh nghiệp.').max(255),
   taxVerificationToken: z.string().min(20, 'Vui lòng bấm nút Kiểm tra Mã số thuế trước khi đăng ký.'),
+  captchaToken: z.string().min(10).optional(),
+  captchaAnswer: z.string().trim().min(4).max(12).optional(),
 });
 export type RegisterGmailDto = z.infer<typeof RegisterGmailSchema>;
 
 export const LoginAuthSchema = z.object({
-  tenantCode: TenantCodeSchema,
+  tenantCode: TenantCodeSchema.optional(),
   email: z.string().trim().toLowerCase().email('Địa chỉ email không hợp lệ.'),
   password: z.string().min(8).max(128),
   rememberMe: z.boolean().default(false),
   mfaTotpCode: z.string().regex(/^\d{6}$/).optional(),
+  captchaToken: z.string().min(10).optional(),
+  captchaAnswer: z.string().trim().min(4).max(12).optional(),
 });
 export type LoginAuthDto = z.infer<typeof LoginAuthSchema>;
 
@@ -326,6 +330,8 @@ export type ChangeMyPasswordDto = z.infer<typeof ChangeMyPasswordSchema>;
 
 export const ForgotPasswordOtpSchema = z.object({
   email: GmailAddressSchema,
+  captchaToken: z.string().min(10).optional(),
+  captchaAnswer: z.string().trim().min(4).max(12).optional(),
 });
 export type ForgotPasswordOtpDto = z.infer<typeof ForgotPasswordOtpSchema>;
 
@@ -340,6 +346,8 @@ export const ResetPasswordWithOtpSchema = z.object({
   email: GmailAddressSchema,
   otpCode: z.string().regex(/^\d{6}$/, 'Mã OTP bắt buộc gồm đúng 6 chữ số.'),
   newPassword: StrongPasswordSchema,
+  captchaToken: z.string().min(10).optional(),
+  captchaAnswer: z.string().trim().min(4).max(12).optional(),
 });
 export type ResetPasswordWithOtpDto = z.infer<typeof ResetPasswordWithOtpSchema>;
 

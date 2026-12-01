@@ -94,13 +94,20 @@ export interface VnsgRequestOptions {
   body?: unknown;
   idempotencyKey?: string;
   authenticated?: boolean;
+  suppressGlobalProgress?: boolean;
 }
 
 export async function vnsgApiRequest<T>(
   path: string,
   options: VnsgRequestOptions = {},
 ): Promise<T> {
-  const { method = 'GET', body, idempotencyKey, authenticated = true } = options;
+  const {
+    method = 'GET',
+    body,
+    idempotencyKey,
+    authenticated = true,
+    suppressGlobalProgress = false,
+  } = options;
 
   const execute = async (token: string | null): Promise<Response> => {
     const headers: Record<string, string> = {
@@ -121,7 +128,7 @@ export async function vnsgApiRequest<T>(
     });
   };
 
-  notifyProgress('start');
+  if (!suppressGlobalProgress) notifyProgress('start');
   try {
     let res = await execute(inMemoryAccessToken);
 
@@ -145,6 +152,6 @@ export async function vnsgApiRequest<T>(
 
     return envelope.data;
   } finally {
-    notifyProgress('end');
+    if (!suppressGlobalProgress) notifyProgress('end');
   }
 }

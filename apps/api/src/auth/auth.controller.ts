@@ -17,6 +17,7 @@ import {
 } from './auth.guards';
 import { AuthService } from './auth.service';
 import { TaxCodeLookupService } from './tax-code-lookup.service';
+import { AuthCaptchaService } from './auth-captcha.service';
 
 const RefreshSchema = z.object({
   refreshToken: z.string().min(20).optional(),
@@ -31,7 +32,13 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly taxLookup: TaxCodeLookupService,
+    private readonly captchaService: AuthCaptchaService,
   ) {}
+
+  @Get('captcha')
+  public getCaptchaChallenge() {
+    return buildSuccessEnvelope(this.captchaService.generateChallenge());
+  }
 
   @Get('lookup-tax-code')
   public async lookupTaxCode(@Req() req: Request, @Query('taxCode') taxCode = '') {
@@ -77,21 +84,24 @@ export class AuthController {
 
   @Post('register')
   public async register(
+    @Req() req: Request,
     @Body() rawBody: unknown,
     @Res({ passthrough: true }) res: Response,
   ) {
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     const parsed = RegisterGmailSchema.safeParse(rawBody);
     if (!parsed.success) {
+      const attempt = this.captchaService.recordFailure('REGISTER', ip);
       throw new VnsgDomainException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
         parsed.error.issues[0]?.message ?? 'Thông tin đăng ký Gmail không hợp lệ.',
         undefined,
-        { issues: parsed.error.issues },
+        { issues: parsed.error.issues, ...attempt },
       );
     }
 
-    const pair = await this.authService.registerWithGmail(parsed.data);
+    const pair = await this.authService.registerWithGmail(parsed.data, ip);
     this.setSessionCookies(res, pair.refreshToken, pair.rememberMe);
 
     return buildSuccessEnvelope({
@@ -104,21 +114,24 @@ export class AuthController {
 
   @Post('login')
   public async login(
+    @Req() req: Request,
     @Body() rawBody: unknown,
     @Res({ passthrough: true }) res: Response,
   ) {
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     const parsed = LoginAuthSchema.safeParse(rawBody);
     if (!parsed.success) {
+      const attempt = this.captchaService.recordFailure('LOGIN', ip);
       throw new VnsgDomainException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
         parsed.error.issues[0]?.message ?? 'Dữ liệu đăng nhập không hợp lệ.',
         undefined,
-        { issues: parsed.error.issues },
+        { issues: parsed.error.issues, ...attempt },
       );
     }
 
-    const pair = await this.authService.login(parsed.data);
+    const pair = await this.authService.login(parsed.data, ip);
     this.setSessionCookies(res, pair.refreshToken, pair.rememberMe);
 
     return buildSuccessEnvelope({
@@ -131,17 +144,18 @@ export class AuthController {
 
   @Post('forgot-password')
   public async forgotPassword(@Req() req: Request, @Body() rawBody: unknown) {
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     const parsed = ForgotPasswordOtpSchema.safeParse(rawBody);
     if (!parsed.success) {
+      const attempt = this.captchaService.recordFailure('FORGOT_OTP', ip);
       throw new VnsgDomainException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
         parsed.error.issues[0]?.message ?? 'Vui lòng nhập đúng địa chỉ Gmail (@gmail.com).',
         undefined,
-        { issues: parsed.error.issues },
+        { issues: parsed.error.issues, ...attempt },
       );
     }
-    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     const result = await this.authService.requestPasswordResetOtp(parsed.data, ip);
     return buildSuccessEnvelope(result);
   }
@@ -164,17 +178,18 @@ export class AuthController {
 
   @Post('reset-password')
   public async resetPassword(@Req() req: Request, @Body() rawBody: unknown) {
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     const parsed = ResetPasswordWithOtpSchema.safeParse(rawBody);
     if (!parsed.success) {
+      const attempt = this.captchaService.recordFailure('FORGOT_OTP', ip);
       throw new VnsgDomainException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
         parsed.error.issues[0]?.message ?? 'Dữ liệu đặt lại mật khẩu không hợp lệ.',
         undefined,
-        { issues: parsed.error.issues },
+        { issues: parsed.error.issues, ...attempt },
       );
     }
-    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     const result = await this.authService.resetPasswordWithOtp(parsed.data, ip);
     return buildSuccessEnvelope(result);
   }

@@ -228,12 +228,12 @@ export default function ExecutiveRoleDashboardPage() {
     if (!createdStaffHandoff) return;
     const text = [
       `THÔNG TIN ĐĂNG NHẬP HỆ THỐNG ĐỊNH GIÁ TỰ ĐỘNG TOÀN TRÌNH`,
-      `- Tổ chức: ${createdStaffHandoff.tenantName}`,
-      `- Mã tổ chức (Bắt buộc bước 1): ${createdStaffHandoff.tenantCode}`,
+      `- Tổ chức: ${createdStaffHandoff.tenantName} (Mã tổ chức: ${createdStaffHandoff.tenantCode})`,
       `- Họ tên: ${createdStaffHandoff.fullName}`,
       `- Vai trò phân quyền: ${createdStaffHandoff.roleLabel}`,
       `- Gmail đăng nhập: ${createdStaffHandoff.email}`,
       `- Mật khẩu khởi tạo: ${createdStaffHandoff.password}`,
+      `(Đăng nhập trực tiếp bằng Gmail & Mật khẩu — hệ thống tự động đưa vào đúng tổ chức của bạn)`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
