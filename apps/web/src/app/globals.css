@@ -201,6 +201,45 @@ body {
   animation: vnsgBellPulse 2.2s ease-in-out infinite;
 }
 
+/* Glassmorphism Calendar (Aurora Teal → Azure → Periwinkle Frosted Glass) */
+.vnsg-glass-calendar {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(125% 95% at 8% 12%, rgba(44, 154, 190, 0.92) 0%, rgba(44, 154, 190, 0.36) 52%, transparent 78%),
+    radial-gradient(95% 90% at 92% 14%, rgba(114, 166, 212, 0.88) 0%, rgba(114, 166, 212, 0.30) 56%, transparent 82%),
+    radial-gradient(112% 96% at 74% 96%, rgba(128, 134, 216, 0.94) 0%, rgba(138, 146, 224, 0.48) 58%, transparent 86%),
+    radial-gradient(82% 82% at 14% 88%, rgba(72, 168, 200, 0.90) 0%, transparent 72%),
+    linear-gradient(142deg, rgba(61, 146, 182, 0.90) 0%, rgba(105, 146, 198, 0.88) 52%, rgba(133, 142, 214, 0.92) 100%);
+  backdrop-filter: blur(26px) saturate(168%);
+  -webkit-backdrop-filter: blur(26px) saturate(168%);
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  box-shadow:
+    0 28px 60px -14px rgba(23, 46, 94, 0.38),
+    0 10px 24px -6px rgba(45, 102, 147, 0.26),
+    inset 0 1px 1px rgba(255, 255, 255, 0.65);
+}
+
+.vnsg-glass-calendar-btn {
+  background: rgba(15, 23, 42, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.vnsg-glass-calendar-btn:hover {
+  background: rgba(15, 23, 42, 0.36);
+}
+
+.vnsg-glass-calendar-selected {
+  background: rgba(255, 255, 255, 0.95);
+  color: #2c6694;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
+}
+
 @media print {
   body {
     background: #ffffff !important;

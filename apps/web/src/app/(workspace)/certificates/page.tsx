@@ -25,6 +25,7 @@ import {
   Building2,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import { GlassDatePicker } from '@/components/ui/glass-date-picker';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import {
   DataTablePagination,
@@ -581,16 +582,32 @@ export default function CertificatesAndGovernancePage() {
                     <input type="number" value={licYear} onChange={(e) => setLicYear(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-slate-700">Ngày cấp</label>
-                    <input type="date" value={licIssued} onChange={(e) => setLicIssued(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs" />
+                    <label className="mb-1 block text-xs font-bold text-slate-700">Ngày cấp</label>
+                    <GlassDatePicker
+                      required
+                      value={licIssued}
+                      onChange={setLicIssued}
+                      ariaLabel="Ngày cấp Thẻ TĐV"
+                    />
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-slate-700">Hiệu lực từ</label>
-                    <input type="date" value={licValidFrom} onChange={(e) => setLicValidFrom(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs" />
+                    <label className="mb-1 block text-xs font-bold text-slate-700">Hiệu lực từ</label>
+                    <GlassDatePicker
+                      required
+                      value={licValidFrom}
+                      onChange={setLicValidFrom}
+                      ariaLabel="Hiệu lực từ"
+                    />
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-slate-700">Hiệu lực đến</label>
-                    <input type="date" value={licValidTo} onChange={(e) => setLicValidTo(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs" />
+                    <label className="mb-1 block text-xs font-bold text-slate-700">Hiệu lực đến</label>
+                    <GlassDatePicker
+                      required
+                      value={licValidTo}
+                      onChange={setLicValidTo}
+                      minDate={licValidFrom}
+                      ariaLabel="Hiệu lực đến"
+                    />
                   </div>
                 </div>
                 <button type="submit" className="vnsg-cobalt-btn w-full rounded-full py-2.5 text-xs font-bold">

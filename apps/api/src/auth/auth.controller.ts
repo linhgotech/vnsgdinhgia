@@ -13,9 +13,12 @@ import {
 import { buildSuccessEnvelope, VnsgDomainException } from '../common/envelope';
 import {
   VnsgJwtAuthGuard,
+  VnsgRoles,
+  VnsgRolesGuard,
   type VnsgAuthenticatedRequest,
 } from './auth.guards';
 import { AuthService } from './auth.service';
+import { GmailMailerService } from './gmail-mailer.service';
 import { TaxCodeLookupService } from './tax-code-lookup.service';
 import { AuthCaptchaService } from './auth-captcha.service';
 
@@ -31,9 +34,17 @@ const EnableMfaSchema = z.object({
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
+    private readonly mailer: GmailMailerService,
     private readonly taxLookup: TaxCodeLookupService,
     private readonly captchaService: AuthCaptchaService,
   ) {}
+
+  @Get('mail-health')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('ROOT_ADMIN', 'SUPER_ADMIN', 'DIRECTOR')
+  public getMailChannelHealth() {
+    return buildSuccessEnvelope(this.mailer.getDiagnostics());
+  }
 
   @Get('captcha')
   public getCaptchaChallenge() {

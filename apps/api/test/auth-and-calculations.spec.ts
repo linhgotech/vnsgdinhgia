@@ -13,7 +13,8 @@ import { RootAdminService } from '../src/root-admin/root-admin.service';
 import { validateAndExtractChecklistDocument } from '../src/checklists/document-ocr-validator';
 import { AssetGroupsService } from '../src/asset-groups/asset-groups.service';
 import { TemplatesService } from '../src/templates/templates.service';
-import { GmailMailerService } from '../src/auth/gmail-mailer.service';
+import { GmailMailerService, normalizeSenderAddress } from '../src/auth/gmail-mailer.service';
+import { resetVnsgEnvCache } from '../src/config/env';
 
 describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Verification, RBAC & Decimal Engine', () => {
   const tenantId = '11111111-1111-4111-8111-111111111111';
@@ -752,7 +753,38 @@ describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Veri
       response: { error: { code: 'INVALID_CERTIFICATE_SAMPLE' } },
     });
 
+    // Kiểm tra chuẩn hóa RESEND_FROM_EMAIL tránh lỗi bọc kép `Name <Name <email>>`
+    const parsedWithDisplayName = normalizeSenderAddress(
+      'ĐỊNH GIÁ Tự Động Toàn Trình <no-reply@lamthutuc.vn>',
+      'ĐỊNH GIÁ Tự Động Toàn Trình',
+    );
+    expect(parsedWithDisplayName?.email).toBe('no-reply@lamthutuc.vn');
+    expect(parsedWithDisplayName?.asciiFormatted).toBe(
+      'DINH GIA Tu Dong Toan Trinh <no-reply@lamthutuc.vn>',
+    );
+    expect(parsedWithDisplayName?.asciiFormatted).not.toContain('<<');
+
+    const parsedDoubleWrapped = normalizeSenderAddress(
+      '"ĐỊNH GIÁ <ĐỊNH GIÁ <otp@lamthutuc.vn>>"',
+      'ĐỊNH GIÁ',
+    );
+    expect(parsedDoubleWrapped?.email).toBe('otp@lamthutuc.vn');
+
+    const parsedBareEmail = normalizeSenderAddress('no-reply@lamthutuc.vn', 'ĐỊNH GIÁ');
+    expect(parsedBareEmail?.email).toBe('no-reply@lamthutuc.vn');
+    expect(parsedBareEmail?.asciiFormatted).toBe('DINH GIA <no-reply@lamthutuc.vn>');
+
+    // Kiểm tra fallback default onboarding@resend.dev khi chỉ có RESEND_API_KEY mà thiếu RESEND_FROM_EMAIL
+    const parsedDefaultFallback = normalizeSenderAddress(undefined, 'ĐỊNH GIÁ', 'onboarding@resend.dev');
+    expect(parsedDefaultFallback?.email).toBe('onboarding@resend.dev');
+
     // Kiểm tra Mailer OTP ở chế độ test/local fallback an toàn
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_EMAIL;
+    delete process.env.BREVO_API_KEY;
+    delete process.env.GMAIL_WEBHOOK_URL;
+    resetVnsgEnvCache();
+
     const mailer = new GmailMailerService();
     const delivery = await mailer.sendOtpEmail({
       toEmail: 'kiemthu@gmail.com',

@@ -15,6 +15,26 @@ export interface OtpMailDeliveryResult {
   devOtpCode?: string;
 }
 
+export interface NormalizedSenderAddress {
+  displayName: string;
+  email: string;
+  formatted: string;
+  asciiFormatted: string;
+}
+
+export interface MailChannelDiagnostics {
+  resendConfigured: boolean;
+  resendSenderEmail: string | null;
+  resendUsingSandboxDefault: boolean;
+  brevoConfigured: boolean;
+  brevoSenderEmail: string | null;
+  gmailWebhookConfigured: boolean;
+  smtpConfigured: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  activePriorityOrder: string[];
+}
+
 function maskEmailAddress(email: string): string {
   const [local, domain] = email.split('@');
   if (!local || !domain) return '***';
@@ -24,6 +44,70 @@ function maskEmailAddress(email: string): string {
 
 function encodeUtf8Header(text: string): string {
   return `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`;
+}
+
+function stripDiacriticsToAscii(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, (m) => (m === 'đ' ? 'd' : 'D'))
+    .replace(/[^A-Za-z0-9 ._-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Chuẩn hóa địa chỉ người gửi từ biến môi trường (tránh lỗi bọc kép `Name <Name <email>>`
+ * hoặc dấu ngoặc kép/khoảng trắng thừa khi dán trên Render Dashboard).
+ */
+export function normalizeSenderAddress(
+  rawFrom: string | undefined,
+  fallbackDisplayName: string,
+  fallbackEmail?: string,
+): NormalizedSenderAddress | null {
+  const cleaned = (rawFrom ?? '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+
+  // Lấy chính xác địa chỉ email trong cùng (kể cả khi bị bọc nhiều cặp <...>)
+  const angleMatches = Array.from(cleaned.matchAll(/<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>/g));
+  let email = angleMatches.length > 0 ? angleMatches[angleMatches.length - 1][1].trim() : '';
+
+  if (!email) {
+    const bareMatch = cleaned.match(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/);
+    email = bareMatch ? bareMatch[1].trim() : '';
+  }
+
+  if (!email && fallbackEmail) {
+    email = fallbackEmail.trim();
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return null;
+  }
+
+  let displayName = fallbackDisplayName;
+  const firstAngleIdx = cleaned.indexOf('<');
+  if (firstAngleIdx > 0) {
+    const candidate = cleaned
+      .slice(0, firstAngleIdx)
+      .replace(/[<>",;]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (candidate.length >= 2) {
+      displayName = candidate;
+    }
+  }
+
+  const safeDisplayName = displayName.replace(/[<>",;]/g, ' ').replace(/\s+/g, ' ').trim();
+  const asciiName = stripDiacriticsToAscii(safeDisplayName) || 'DINH GIA';
+
+  return {
+    displayName: safeDisplayName || 'ĐỊNH GIÁ',
+    email,
+    formatted: safeDisplayName ? `${safeDisplayName} <${email}>` : email,
+    asciiFormatted: `${asciiName} <${email}>`,
+  };
 }
 
 function buildOtpEmailHtml(input: {
@@ -71,6 +155,25 @@ function buildOtpEmailHtml(input: {
 </html>`;
 }
 
+function buildOtpEmailText(input: {
+  recipientEmail: string;
+  otpCode: string;
+  purpose: 'RESET_PASSWORD' | 'REGISTER';
+  expiresMinutes: number;
+}): string {
+  const title =
+    input.purpose === 'RESET_PASSWORD'
+      ? 'Mã OTP Khôi phục Mật khẩu'
+      : 'Mã OTP Xác thực Đăng ký Gmail';
+  return [
+    `ĐỊNH GIÁ — Tự Động Toàn Trình`,
+    `${title}`,
+    `Mã OTP 6 số của bạn: ${input.otpCode}`,
+    `Hiệu lực: ${input.expiresMinutes} phút (áp dụng cho ${input.recipientEmail}).`,
+    `Tuyệt đối không chia sẻ mã này cho bất kỳ ai.`,
+  ].join('\n');
+}
+
 /**
  * Hỗ trợ đầy đủ cả Implicit TLS (cổng 465) VÀ STARTTLS (cổng 587) cho Gmail SMTP.
  */
@@ -97,7 +200,7 @@ async function sendViaGmailSmtp(params: {
 
     activeSocket.setTimeout(12_000);
     let buffer = '';
-    let step = 0; // 0:220, 1:EHLO1, 10:STARTTLS, 11:EHLO2, 2:AUTH, 3:USER, 4:PASS, 5:MAIL, 6:RCPT, 7:DATA, 8:BODY, 9:QUIT
+    let step = 0;
 
     const cleanFail = (err: Error) => {
       activeSocket.destroy();
@@ -156,7 +259,6 @@ async function sendViaGmailSmtp(params: {
           writeCmd('AUTH LOGIN');
         }
       } else if (step === 10 && code === 220) {
-        // Nâng cấp socket thường sang TLS (STARTTLS port 587)
         const plainSock = activeSocket;
         plainSock.removeAllListeners('data');
         plainSock.removeAllListeners('timeout');
@@ -214,6 +316,87 @@ async function sendViaGmailSmtp(params: {
 export class GmailMailerService {
   private readonly logger = new Logger(GmailMailerService.name);
 
+  public getDiagnostics(): MailChannelDiagnostics {
+    const env = getVnsgEnv();
+    const rawResendFrom = env.RESEND_FROM_EMAIL ?? env.RESEND_FROM;
+    const resendSender = env.RESEND_API_KEY
+      ? normalizeSenderAddress(rawResendFrom, env.SMTP_FROM_NAME, 'onboarding@resend.dev')
+      : null;
+    const brevoSender =
+      env.BREVO_API_KEY && env.BREVO_FROM_EMAIL
+        ? normalizeSenderAddress(env.BREVO_FROM_EMAIL, env.SMTP_FROM_NAME)
+        : null;
+
+    const order: string[] = [];
+    if (env.RESEND_API_KEY && resendSender) order.push('RESEND_HTTPS');
+    if (env.BREVO_API_KEY && brevoSender) order.push('BREVO_HTTPS');
+    if (env.GMAIL_WEBHOOK_URL) order.push('GMAIL_APPS_SCRIPT_HTTPS');
+    if (env.SMTP_USER && env.SMTP_PASS) order.push('GMAIL_SMTP');
+
+    return {
+      resendConfigured: Boolean(env.RESEND_API_KEY && resendSender),
+      resendSenderEmail: resendSender?.email ?? null,
+      resendUsingSandboxDefault: Boolean(
+        env.RESEND_API_KEY && !rawResendFrom && resendSender?.email === 'onboarding@resend.dev',
+      ),
+      brevoConfigured: Boolean(env.BREVO_API_KEY && brevoSender),
+      brevoSenderEmail: brevoSender?.email ?? null,
+      gmailWebhookConfigured: Boolean(env.GMAIL_WEBHOOK_URL),
+      smtpConfigured: Boolean(env.SMTP_USER && env.SMTP_PASS),
+      smtpHost: env.SMTP_HOST,
+      smtpPort: env.SMTP_PORT,
+      activePriorityOrder: order,
+    };
+  }
+
+  private async trySendViaResend(params: {
+    apiKey: string;
+    sender: NormalizedSenderAddress;
+    toEmail: string;
+    subject: string;
+    html: string;
+    text: string;
+  }): Promise<{ ok: true } | { ok: false; status: number; body: string }> {
+    // Ưu tiên định dạng ASCII chuẩn `DINH GIA Tu Dong Toan Trinh <email>` -> tránh lỗi parser UTF-8/angle-bracket
+    // Nếu 422 về định dạng `from`, tự động thử lại bằng email thuần `email@domain`
+    const candidateFroms = Array.from(new Set([params.sender.asciiFormatted, params.sender.email]));
+
+    let lastStatus = 500;
+    let lastBody = '';
+    for (const fromHeader of candidateFroms) {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'DINHGIA-VNSG-API/1.0',
+        },
+        body: JSON.stringify({
+          from: fromHeader,
+          to: [params.toEmail],
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      if (res.ok) {
+        return { ok: true };
+      }
+
+      lastStatus = res.status;
+      lastBody = await res.text().catch(() => '');
+      const isFromFormatError =
+        res.status === 422 && /invalid.*from|from.*field|email address/i.test(lastBody);
+      if (!isFromFormatError) {
+        break;
+      }
+    }
+
+    return { ok: false, status: lastStatus, body: lastBody };
+  }
+
   public async sendOtpEmail(input: {
     toEmail: string;
     otpCode: string;
@@ -231,69 +414,84 @@ export class GmailMailerService {
       purpose: input.purpose,
       expiresMinutes: input.expiresMinutes,
     });
+    const text = buildOtpEmailText({
+      recipientEmail: input.toEmail,
+      otpCode: input.otpCode,
+      purpose: input.purpose,
+      expiresMinutes: input.expiresMinutes,
+    });
     const maskedRecipient = maskEmailAddress(input.toEmail);
     const errors: string[] = [];
 
-    // KÊNH 1 (ƯU TIÊN CAO NHẤT TRÊN RENDER FREE/STARTER): RESEND HTTPS API (Cổng 443 — KHÔNG BAO GIỜ BỊ CHẶN)
-    if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
-      try {
-        const res = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: `${env.SMTP_FROM_NAME} <${env.RESEND_FROM_EMAIL.trim()}>`,
-            to: [input.toEmail],
+    // KÊNH 1 (ƯU TIÊN CAO NHẤT TRÊN RENDER FREE/STARTER): RESEND HTTPS API (Cổng 443)
+    if (env.RESEND_API_KEY) {
+      const rawFrom = env.RESEND_FROM_EMAIL ?? env.RESEND_FROM;
+      const resendSender = normalizeSenderAddress(
+        rawFrom,
+        env.SMTP_FROM_NAME,
+        'onboarding@resend.dev',
+      );
+      if (!resendSender) {
+        const msg = 'RESEND_FROM_INVALID: RESEND_FROM_EMAIL không chứa địa chỉ email hợp lệ.';
+        this.logger.error(msg);
+        errors.push(msg);
+      } else {
+        try {
+          const result = await this.trySendViaResend({
+            apiKey: env.RESEND_API_KEY.trim(),
+            sender: resendSender,
+            toEmail: input.toEmail,
             subject,
             html,
-          }),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (res.ok) {
-          return { delivered: true, channel: 'RESEND_HTTPS', maskedRecipient };
+            text,
+          });
+          if (result.ok) {
+            return { delivered: true, channel: 'RESEND_HTTPS', maskedRecipient };
+          }
+          const msg = `RESEND_API_FAILED_${result.status}: ${result.body.slice(0, 260)}`;
+          this.logger.error(msg);
+          errors.push(msg);
+        } catch (err) {
+          const msg = `RESEND_NETWORK_ERROR: ${err instanceof Error ? err.message : String(err)}`;
+          this.logger.error(msg);
+          errors.push(msg);
         }
-        const errBody = await res.text().catch(() => '');
-        const msg = `RESEND_API_FAILED_${res.status}: ${errBody.slice(0, 200)}`;
-        this.logger.error(msg);
-        errors.push(msg);
-      } catch (err) {
-        const msg = `RESEND_NETWORK_ERROR: ${err instanceof Error ? err.message : String(err)}`;
-        this.logger.error(msg);
-        errors.push(msg);
       }
     }
 
     // KÊNH 2 (MIỄN PHÍ 300 MAIL/NGÀY — HỖ TRỢ GỬI TỪ ĐỊA CHỈ GMAIL ĐÃ XÁC THỰC): BREVO HTTPS API (Cổng 443)
     if (env.BREVO_API_KEY && env.BREVO_FROM_EMAIL) {
-      try {
-        const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-          method: 'POST',
-          headers: {
-            'api-key': env.BREVO_API_KEY.trim(),
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            sender: { name: env.SMTP_FROM_NAME, email: env.BREVO_FROM_EMAIL.trim() },
-            to: [{ email: input.toEmail }],
-            subject,
-            htmlContent: html,
-          }),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (res.ok) {
-          return { delivered: true, channel: 'BREVO_HTTPS', maskedRecipient };
+      const brevoSender = normalizeSenderAddress(env.BREVO_FROM_EMAIL, env.SMTP_FROM_NAME);
+      if (brevoSender) {
+        try {
+          const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+              'api-key': env.BREVO_API_KEY.trim(),
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              sender: { name: brevoSender.displayName, email: brevoSender.email },
+              to: [{ email: input.toEmail }],
+              subject,
+              htmlContent: html,
+              textContent: text,
+            }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (res.ok) {
+            return { delivered: true, channel: 'BREVO_HTTPS', maskedRecipient };
+          }
+          const errBody = await res.text().catch(() => '');
+          const msg = `BREVO_API_FAILED_${res.status}: ${errBody.slice(0, 260)}`;
+          this.logger.error(msg);
+          errors.push(msg);
+        } catch (err) {
+          const msg = `BREVO_NETWORK_ERROR: ${err instanceof Error ? err.message : String(err)}`;
+          this.logger.error(msg);
+          errors.push(msg);
         }
-        const errBody = await res.text().catch(() => '');
-        const msg = `BREVO_API_FAILED_${res.status}: ${errBody.slice(0, 200)}`;
-        this.logger.error(msg);
-        errors.push(msg);
-      } catch (err) {
-        const msg = `BREVO_NETWORK_ERROR: ${err instanceof Error ? err.message : String(err)}`;
-        this.logger.error(msg);
-        errors.push(msg);
       }
     }
 

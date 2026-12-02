@@ -584,15 +584,38 @@ export class AuthService {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SMTP_SEND_ERROR';
-      const isSmtpBlocked = /SMTP_TIMEOUT|ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/i.test(msg);
+      let userFriendlyMessage =
+        'Không thể gửi email OTP tới Gmail. Vui lòng kiểm tra cấu hình kênh gửi mail trên Render (RESEND / BREVO / GMAIL) và thử lại.';
+      let errCode = 'OTP_EMAIL_DELIVERY_FAILED';
+
+      if (msg === 'GMAIL_SMTP_NOT_CONFIGURED') {
+        errCode = 'GMAIL_SMTP_NOT_CONFIGURED';
+        userFriendlyMessage =
+          'Máy chủ Render chưa cấu hình kênh gửi email OTP (RESEND_API_KEY / BREVO_API_KEY / GMAIL_WEBHOOK_URL).';
+      } else if (/RESEND_API_FAILED_401|api key is invalid|invalid api key/i.test(msg)) {
+        userFriendlyMessage =
+          'Resend từ chối API Key (401). Hãy kiểm tra lại biến RESEND_API_KEY trên Render (phải bắt đầu bằng re_..., không dư khoảng trắng và có quyền Sending access).';
+      } else if (/only send testing emails to your own email address/i.test(msg)) {
+        userFriendlyMessage =
+          'Resend đang ở chế độ Sandbox (onboarding@resend.dev) chỉ gửi được tới chính email chủ tài khoản Resend. Hãy xác thực tên miền (Verified) trên resend.com/domains và đặt RESEND_FROM_EMAIL=no-reply@lamthutuc.vn trên Render.';
+      } else if (/domain is not verified|RESEND_API_FAILED_403/i.test(msg)) {
+        userFriendlyMessage =
+          'Resend báo lỗi 403: Tên miền trong RESEND_FROM_EMAIL chưa hoàn tất xác thực DNS (Verified) trên resend.com/domains hoặc API Key bị giới hạn tên miền. Hãy kiểm tra trạng thái Verified tại resend.com/domains.';
+      } else if (/RESEND_FROM_INVALID|RESEND_API_FAILED_422/i.test(msg)) {
+        userFriendlyMessage =
+          'Resend báo lỗi 422: Địa chỉ người gửi RESEND_FROM_EMAIL sai định dạng. Hãy đặt gọn dạng email thuần (VD: no-reply@lamthutuc.vn) trên Render rồi Save Changes.';
+      } else if (/RESEND_API_FAILED_429|BREVO_API_FAILED_429/i.test(msg)) {
+        userFriendlyMessage =
+          'Dịch vụ gửi email tạm đạt giới hạn lượt gửi (429). Vui lòng chờ 30 giây và thử lại.';
+      } else if (/SMTP_TIMEOUT|ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/i.test(msg)) {
+        userFriendlyMessage =
+          'Cổng SMTP bị chặn từ máy chủ Render. Khuyến nghị dùng kênh HTTPS cổng 443 (RESEND_API_KEY, BREVO_API_KEY hoặc GMAIL_WEBHOOK_URL) trên Render.';
+      }
+
       throw new VnsgDomainException(
         HttpStatus.SERVICE_UNAVAILABLE,
-        msg === 'GMAIL_SMTP_NOT_CONFIGURED' ? 'GMAIL_SMTP_NOT_CONFIGURED' : 'OTP_EMAIL_DELIVERY_FAILED',
-        msg === 'GMAIL_SMTP_NOT_CONFIGURED'
-          ? 'Máy chủ chưa cấu hình kênh gửi email OTP (RESEND_API_KEY / BREVO_API_KEY / GMAIL_WEBHOOK_URL hoặc SMTP_USER & SMTP_PASS) trên Render.'
-          : isSmtpBlocked
-            ? 'Cổng SMTP bị chặn hoặc quá thời gian kết nối từ máy chủ Render. Khuyến nghị cấu hình RESEND_API_KEY, BREVO_API_KEY hoặc GMAIL_WEBHOOK_URL (cổng HTTPS 443) trên Render.'
-            : 'Không thể gửi email OTP tới Gmail. Vui lòng kiểm tra cấu hình kênh gửi mail trên Render (RESEND / BREVO / GMAIL App Password) và thử lại.',
+        errCode,
+        userFriendlyMessage,
       );
     }
 

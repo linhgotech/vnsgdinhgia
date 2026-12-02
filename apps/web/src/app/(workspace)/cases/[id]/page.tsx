@@ -39,6 +39,7 @@ import {
   DataTablePagination,
   usePaginatedList,
 } from '@/components/ui/data-table-pagination';
+import { GlassDatePicker } from '@/components/ui/glass-date-picker';
 import { useRbac } from '@/hooks/use-rbac';
 import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import {
@@ -1812,13 +1813,24 @@ function FullValuationCaseWorkspaceInner() {
                               />
                             </div>
                             <div>
-                              <label className="text-[11px] font-bold text-slate-700">Hiệu lực đến (≤ 6 tháng) *</label>
-                              <input
-                                type="date"
+                              <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                                Hiệu lực đến (≤ 6 tháng) *
+                              </label>
+                              <GlassDatePicker
                                 required
                                 value={certValidUntil}
-                                onChange={(e) => setCertValidUntil(e.target.value)}
-                                className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
+                                onChange={setCertValidUntil}
+                                minDate={detail?.valuationDate ? detail.valuationDate.slice(0, 10) : undefined}
+                                maxDate={
+                                  detail?.valuationDate
+                                    ? (() => {
+                                        const maxD = new Date(detail.valuationDate);
+                                        maxD.setMonth(maxD.getMonth() + 6);
+                                        return maxD.toISOString().slice(0, 10);
+                                      })()
+                                    : undefined
+                                }
+                                ariaLabel="Hiệu lực Chứng thư đến ngày"
                               />
                             </div>
                             <div>

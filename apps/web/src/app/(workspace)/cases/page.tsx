@@ -19,6 +19,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import { GlassDatePicker } from '@/components/ui/glass-date-picker';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import {
   DataTablePagination,
@@ -539,12 +540,12 @@ function KanbanCasesInner() {
                   <label className="mb-1 block text-xs font-bold text-slate-700">
                     Thời điểm Thẩm định giá *
                   </label>
-                  <input
-                    type="date"
+                  <GlassDatePicker
                     required
                     value={valuationDate}
-                    onChange={(e) => setValuationDate(e.target.value)}
-                    className="vnsg-glass-input w-full rounded-xl px-3 py-2.5 text-xs"
+                    onChange={setValuationDate}
+                    ariaLabel="Thời điểm Thẩm định giá"
+                    buttonClassName="py-2.5"
                   />
                 </div>
               </div>
