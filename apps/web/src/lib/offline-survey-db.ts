@@ -1,10 +1,19 @@
 export interface OfflineSurveyPhoto {
   id: string;
   angleCode: string;
+  customName: string;
   dataUrl: string;
   sha256: string;
   latitude: number;
   longitude: number;
+  gpsAccuracyMeters?: number;
+  street?: string;
+  ward?: string;
+  district?: string;
+  province?: string;
+  addressText?: string;
+  headingDeg?: number | null;
+  headingLabel?: string;
   capturedAtIso: string;
   watermarkApplied: boolean;
 }
@@ -15,6 +24,7 @@ export interface OfflineSurveyDraft {
   latitude: number;
   longitude: number;
   gpsAccuracyMeters: number;
+  addressText?: string;
   inspectedAtIso: string;
   guideFullName: string;
   guideSignatureDataUrl: string;

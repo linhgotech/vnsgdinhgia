@@ -46,6 +46,9 @@ model VnsgTenant {
   keyVersions           VnsgKeyVersion[]
   knowledgeChunks       VnsgKnowledgeChunk[]
   notifications         VnsgNotification[]
+  orgTemplates          VnsgOrgTemplate[]
+  orgBranding           VnsgOrgBranding?
+  assetGroups           VnsgAssetGroup[]
 
   @@index([isActive, planTier], map: "vnsg_tenants_active_plan_idx")
   @@map("vnsg_tenants")
@@ -577,4 +580,82 @@ model VnsgNotification {
 
   @@index([tenantId, recipientUserId, isRead, createdAt], map: "vnsg_notifications_inbox_idx")
   @@map("vnsg_notifications")
+}
+
+// 24. vnsg_org_templates — Thư viện mẫu biểu riêng của từng Tổ chức theo Nhóm Tài sản, Bước & Mục đích
+model VnsgOrgTemplate {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  templateCode        String   @map("template_code") @db.VarChar(64)
+  templateName        String   @map("template_name") @db.VarChar(255)
+  fileName            String   @map("file_name") @db.VarChar(255)
+  mimeType            String   @map("mime_type") @db.VarChar(120)
+  fileSizeBytes       Int      @default(0) @map("file_size_bytes")
+  fileContentBase64   String?  @map("file_content_base64") @db.Text
+  assetGroupCodesJson Json     @default("[]") @map("asset_group_codes_json")
+  workflowStagesJson  Json     @default("[]") @map("workflow_stages_json")
+  usagePurposesJson   Json     @default("[]") @map("usage_purposes_json")
+  ocrMappingFieldsJson Json    @default("[]") @map("ocr_mapping_fields_json")
+  notes               String?  @db.Text
+  isActive            Boolean  @default(true) @map("is_active")
+  createdByUserId     String?  @map("created_by_user_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  tenant VnsgTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, templateCode], map: "vnsg_org_templates_tenant_code_uq")
+  @@index([tenantId, isActive], map: "vnsg_org_templates_tenant_active_idx")
+  @@map("vnsg_org_templates")
+}
+
+// 25. vnsg_org_brandings — Quản lý Logo & Bố cục học từ file Chứng thư chuẩn của từng Tổ chức
+model VnsgOrgBranding {
+  id                        String   @id @default(uuid()) @db.Uuid
+  tenantId                  String   @unique(map: "vnsg_org_brandings_tenant_uq") @map("tenant_id") @db.Uuid
+  logoDataUrl               String?  @map("logo_data_url") @db.Text
+  logoPosition              String   @default("LEFT") @map("logo_position") @db.VarChar(16)
+  primaryColorHex           String   @default("#1E3A8A") @map("primary_color_hex") @db.VarChar(16)
+  accentColorHex            String   @default("#B8821F") @map("accent_color_hex") @db.VarChar(16)
+  headerTitle               String?  @map("header_title") @db.VarChar(255)
+  headerSubtitle            String?  @map("header_subtitle") @db.VarChar(255)
+  headerAddressLine         String?  @map("header_address_line") @db.VarChar(500)
+  footerLeftText            String?  @map("footer_left_text") @db.VarChar(255)
+  footerRightText           String?  @map("footer_right_text") @db.VarChar(255)
+  watermarkText             String?  @map("watermark_text") @db.VarChar(120)
+  certificateSampleFileName String?  @map("certificate_sample_file_name") @db.VarChar(255)
+  certificateSampleMimeType String?  @map("certificate_sample_mime_type") @db.VarChar(120)
+  learnedLayoutJson         Json     @default("{}") @map("learned_layout_json")
+  updatedByUserId           String?  @map("updated_by_user_id") @db.Uuid
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+
+  tenant VnsgTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("vnsg_org_brandings")
+}
+
+// 26. vnsg_asset_groups — 5 Nhóm Tài sản chuẩn hệ thống (chỉ Root Admin sửa/xóa) + Nhóm riêng từng Tổ chức
+model VnsgAssetGroup {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String?  @map("tenant_id") @db.Uuid
+  code                   String   @db.VarChar(48)
+  shortCode              String   @map("short_code") @db.VarChar(16)
+  name                   String   @db.VarChar(200)
+  legalRef               String   @default("Thông tư 30–42/2024/TT-BTC") @map("legal_ref") @db.VarChar(120)
+  description            String   @db.Text
+  defaultValuationMethod String   @default("COMPARISON_RE_TT42") @map("default_valuation_method") @db.VarChar(48)
+  colorHex               String   @default("#2F6FED") @map("color_hex") @db.VarChar(16)
+  isSystemCore           Boolean  @default(false) @map("is_system_core")
+  isActive               Boolean  @default(true) @map("is_active")
+  sortOrder              Int      @default(50) @map("sort_order")
+  createdByUserId        String?  @map("created_by_user_id") @db.Uuid
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  tenant VnsgTenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isActive, sortOrder], map: "vnsg_asset_groups_tenant_sort_idx")
+  @@index([code, isSystemCore], map: "vnsg_asset_groups_code_core_idx")
+  @@map("vnsg_asset_groups")
 }

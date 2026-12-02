@@ -14,8 +14,31 @@ import { ComparablesService } from './comparables.service';
 export class ComparablesController {
   constructor(private readonly comparablesService: ComparablesService) {}
 
+  @Get('geocode')
+  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR', 'DEPUTY_DIRECTOR')
+  public async geocode(@Query('q') q = '') {
+    const rows = await this.comparablesService.geocodeVietnamAddress(q);
+    return buildSuccessEnvelope(rows);
+  }
+
+  @Get('reverse-geocode')
+  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR', 'DEPUTY_DIRECTOR')
+  public async reverseGeocode(@Query('lat') latStr: string, @Query('lng') lngStr: string) {
+    const lat = Number(latStr);
+    const lng = Number(lngStr);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      throw new VnsgDomainException(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_COORDINATES',
+        'Tọa độ WGS84 không hợp lệ.',
+      );
+    }
+    const info = await this.comparablesService.reverseGeocodeVietnam(lat, lng);
+    return buildSuccessEnvelope(info);
+  }
+
   @Get('nearby')
-  @VnsgRoles('APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR', 'DEPUTY_DIRECTOR')
   public async nearby(
     @Req() req: VnsgAuthenticatedRequest,
     @Query('lat') latStr: string,

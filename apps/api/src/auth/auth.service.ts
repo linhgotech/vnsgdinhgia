@@ -584,12 +584,15 @@ export class AuthService {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SMTP_SEND_ERROR';
+      const isSmtpBlocked = /SMTP_TIMEOUT|ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/i.test(msg);
       throw new VnsgDomainException(
         HttpStatus.SERVICE_UNAVAILABLE,
         msg === 'GMAIL_SMTP_NOT_CONFIGURED' ? 'GMAIL_SMTP_NOT_CONFIGURED' : 'OTP_EMAIL_DELIVERY_FAILED',
         msg === 'GMAIL_SMTP_NOT_CONFIGURED'
-          ? 'Máy chủ chưa cấu hình Gmail SMTP (SMTP_USER & SMTP_PASS App Password) trên Render.'
-          : 'Không thể gửi email OTP tới Gmail. Vui lòng kiểm tra cấu hình SMTP và thử lại.',
+          ? 'Máy chủ chưa cấu hình kênh gửi email OTP (RESEND_API_KEY / BREVO_API_KEY / GMAIL_WEBHOOK_URL hoặc SMTP_USER & SMTP_PASS) trên Render.'
+          : isSmtpBlocked
+            ? 'Cổng SMTP bị chặn hoặc quá thời gian kết nối từ máy chủ Render. Khuyến nghị cấu hình RESEND_API_KEY, BREVO_API_KEY hoặc GMAIL_WEBHOOK_URL (cổng HTTPS 443) trên Render.'
+            : 'Không thể gửi email OTP tới Gmail. Vui lòng kiểm tra cấu hình kênh gửi mail trên Render (RESEND / BREVO / GMAIL App Password) và thử lại.',
       );
     }
 

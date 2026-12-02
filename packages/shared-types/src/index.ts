@@ -118,8 +118,14 @@ export const RelatedPartySchema = z.object({
 });
 export type RelatedPartyDto = z.infer<typeof RelatedPartySchema>;
 
+export const VnsgAssetGroupCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9_]{2,48}$/, 'Mã nhóm tài sản chỉ gồm chữ IN HOA, số và dấu gạch dưới (2–48 ký tự).');
+
 export const CreateValuationCaseSchema = z.object({
-  assetClass: VnsgAssetClassEnum,
+  assetClass: VnsgAssetGroupCodeSchema,
   assetName: z.string().min(3).max(255),
   valuationPurpose: z.string().min(3).max(200),
   valuationDate: z.string().datetime(),
@@ -152,6 +158,10 @@ export type UpdateChecklistItemDto = z.infer<typeof UpdateChecklistItemSchema>;
 
 export const FieldInspectionPhotoSchema = z.object({
   angleCode: z.string().min(2).max(64),
+  customName: z.string().trim().max(150).optional(),
+  addressText: z.string().trim().max(400).optional(),
+  headingDeg: z.number().min(0).max(360).optional(),
+  headingLabel: z.string().trim().max(48).optional(),
   storageKey: z.string().min(3).max(500),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i),
   latitude: z.number().min(-90).max(90),
@@ -176,7 +186,7 @@ export type SubmitFieldInspectionDto = z.infer<typeof SubmitFieldInspectionSchem
 
 export const CreateComparableAssetSchema = z.object({
   caseId: z.string().uuid(),
-  assetClass: VnsgAssetClassEnum,
+  assetClass: VnsgAssetGroupCodeSchema,
   title: z.string().min(3).max(255),
   addressText: z.string().min(3).max(500),
   latitude: z.number().min(-90).max(90),
@@ -536,6 +546,106 @@ export const UpdateOrganizationStatusSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 export type UpdateOrganizationStatusDto = z.infer<typeof UpdateOrganizationStatusSchema>;
+
+// ============================================================================
+// 3E. DOCUMENT OCR VALIDATION, ORG TEMPLATES, BRANDING & ASSET GROUPS SCHEMAS
+// ============================================================================
+
+export const UploadChecklistDocumentSchema = z.object({
+  fileName: z.string().trim().min(3).max(255),
+  mimeType: z.string().trim().min(3).max(120),
+  fileSizeBytes: z.number().int().min(16).max(10 * 1024 * 1024),
+  contentBase64: z.string().min(16),
+  extractedTextHint: z.string().max(30000).optional(),
+});
+export type UploadChecklistDocumentDto = z.infer<typeof UploadChecklistDocumentSchema>;
+
+export const TEMPLATE_USAGE_PURPOSES = [
+  'THE_CHAP_NGAN_HANG',
+  'MUA_BAN_CHUYEN_NHUONG',
+  'GOP_VON_CO_PHAN_HOA',
+  'BAO_CAO_TAI_CHINH_THUE',
+  'XU_LY_NO_DAU_GIA',
+  'TO_TUNG_BOI_THUONG',
+] as const;
+
+export const CreateOrgTemplateSchema = z.object({
+  templateCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9_-]{3,64}$/, 'Mã mẫu biểu chỉ gồm chữ IN HOA, số, dấu gạch dưới hoặc gạch nối.'),
+  templateName: z.string().trim().min(2, 'Tên mẫu biểu tối thiểu 2 ký tự.').max(255),
+  fileName: z.string().trim().min(3).max(255),
+  mimeType: z.string().trim().min(3).max(120),
+  fileSizeBytes: z.number().int().min(1).max(8 * 1024 * 1024),
+  fileContentBase64: z.string().optional(),
+  assetGroupCodes: z.array(VnsgAssetGroupCodeSchema).min(1, 'Chọn ít nhất 1 nhóm tài sản áp dụng.'),
+  workflowStages: z.array(VnsgCaseStageEnum).min(1, 'Chọn ít nhất 1 bước quy trình phục vụ.'),
+  usagePurposes: z.array(z.string().trim().min(2).max(100)).min(1, 'Chọn ít nhất 1 mục đích sử dụng.'),
+  ocrMappingFields: z.array(z.string().trim().min(2).max(80)).default([]),
+  notes: z.string().trim().max(1500).optional(),
+});
+export type CreateOrgTemplateDto = z.infer<typeof CreateOrgTemplateSchema>;
+
+export const UpdateOrgTemplateSchema = z.object({
+  templateName: z.string().trim().min(2).max(255).optional(),
+  assetGroupCodes: z.array(VnsgAssetGroupCodeSchema).min(1).optional(),
+  workflowStages: z.array(VnsgCaseStageEnum).min(1).optional(),
+  usagePurposes: z.array(z.string().trim().min(2).max(100)).min(1).optional(),
+  ocrMappingFields: z.array(z.string().trim().min(2).max(80)).optional(),
+  notes: z.string().trim().max(1500).optional(),
+  isActive: z.boolean().optional(),
+});
+export type UpdateOrgTemplateDto = z.infer<typeof UpdateOrgTemplateSchema>;
+
+export const UpsertOrgBrandingSchema = z.object({
+  logoDataUrl: z.string().max(1_500_000).nullable().optional(),
+  logoPosition: z.enum(['LEFT', 'CENTER', 'RIGHT']).default('LEFT'),
+  primaryColorHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default('#1E3A8A'),
+  accentColorHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default('#B8821F'),
+  headerTitle: z.string().trim().max(255).nullable().optional(),
+  headerSubtitle: z.string().trim().max(255).nullable().optional(),
+  headerAddressLine: z.string().trim().max(500).nullable().optional(),
+  footerLeftText: z.string().trim().max(255).nullable().optional(),
+  footerRightText: z.string().trim().max(255).nullable().optional(),
+  watermarkText: z.string().trim().max(120).nullable().optional(),
+  certificateSampleFileName: z.string().trim().max(255).nullable().optional(),
+  certificateSampleMimeType: z.string().trim().max(120).nullable().optional(),
+  learnedLayoutJson: z.record(z.string(), z.unknown()).optional(),
+});
+export type UpsertOrgBrandingDto = z.infer<typeof UpsertOrgBrandingSchema>;
+
+export const AnalyzeCertificateSampleSchema = z.object({
+  fileName: z.string().trim().min(3).max(255),
+  mimeType: z.string().trim().min(3).max(120),
+  contentBase64: z.string().min(16),
+});
+export type AnalyzeCertificateSampleDto = z.infer<typeof AnalyzeCertificateSampleSchema>;
+
+export const CreateAssetGroupSchema = z.object({
+  code: VnsgAssetGroupCodeSchema,
+  shortCode: z.string().trim().toUpperCase().min(2).max(16),
+  name: z.string().trim().min(2, 'Tên nhóm tài sản tối thiểu 2 ký tự.').max(200),
+  legalRef: z.string().trim().min(2).max(120).default('Thông tư 30–42/2024/TT-BTC'),
+  description: z.string().trim().min(5, 'Mô tả nhóm tài sản tối thiểu 5 ký tự.').max(1500),
+  defaultValuationMethod: ValuationMethodCodeEnum.default('COMPARISON_RE_TT42'),
+  colorHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default('#2F6FED'),
+  sortOrder: z.number().int().min(0).max(999).default(100),
+});
+export type CreateAssetGroupDto = z.infer<typeof CreateAssetGroupSchema>;
+
+export const UpdateAssetGroupSchema = z.object({
+  shortCode: z.string().trim().toUpperCase().min(2).max(16).optional(),
+  name: z.string().trim().min(2).max(200).optional(),
+  legalRef: z.string().trim().min(2).max(120).optional(),
+  description: z.string().trim().min(5).max(1500).optional(),
+  defaultValuationMethod: ValuationMethodCodeEnum.optional(),
+  colorHex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).max(999).optional(),
+});
+export type UpdateAssetGroupDto = z.infer<typeof UpdateAssetGroupSchema>;
 
 // ============================================================================
 // 4. STATE MACHINE HELPER & ALLOWED TRANSITIONS

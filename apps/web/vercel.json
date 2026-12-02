@@ -15,7 +15,7 @@
         { "key": "Permissions-Policy", "value": "camera=(), geolocation=(), microphone=()" },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co https://demotiles.maplibre.org; connect-src 'self' https://api.valuos.vn https://*.onrender.com https://*.supabase.co https://demotiles.maplibre.org; font-src 'self' data: https://fonts.gstatic.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; child-src 'self' blob:; img-src 'self' data: blob: https://*.supabase.co https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; connect-src 'self' https://api.valuos.vn https://*.onrender.com https://*.supabase.co https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; font-src 'self' data: https://fonts.gstatic.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;"
         }
       ]
     },
@@ -27,7 +27,15 @@
       ]
     },
     {
-      "source": "/(app|workspace|admin|dashboard|cases|portal)/(.*)",
+      "source": "/comparables(.*)",
+      "headers": [
+        { "key": "Permissions-Policy", "value": "camera=(), geolocation=(self), microphone=()" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" },
+        { "key": "Cache-Control", "value": "private, no-store, max-age=0" }
+      ]
+    },
+    {
+      "source": "/(app|workspace|admin|dashboard|cases|portal|templates|asset-groups)/(.*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" },
         { "key": "Cache-Control", "value": "private, no-store, max-age=0" }

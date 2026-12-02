@@ -66,7 +66,10 @@ DECLARE
     'vnsg_seo_pages',
     'vnsg_auth_otps',
     'vnsg_system_modules',
-    'vnsg_notifications'
+    'vnsg_notifications',
+    'vnsg_org_templates',
+    'vnsg_org_brandings',
+    'vnsg_asset_groups'
   ];
 BEGIN
   FOREACH v_tbl IN ARRAY v_all_vnsg_tables LOOP
@@ -200,6 +203,15 @@ ALTER TABLE public.vnsg_system_modules FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.vnsg_notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vnsg_notifications FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE public.vnsg_org_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_org_templates FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE public.vnsg_org_brandings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_org_brandings FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE public.vnsg_asset_groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vnsg_asset_groups FORCE ROW LEVEL SECURITY;
+
 -- Policy cô lập tuyệt đối theo tenant_id cho 14 bảng nghiệp vụ lõi
 -- Lưu ý: anon bị chặn 100%; authenticated bắt buộc khớp JWT tenant_id; vnsg_app_role (Render API) bắt buộc khớp app.current_tenant_id khi được đặt
 DO $$
@@ -220,7 +232,9 @@ DECLARE
     'vnsg_certificates',
     'vnsg_audit_hash_chain',
     'vnsg_key_versions',
-    'vnsg_notifications'
+    'vnsg_notifications',
+    'vnsg_org_templates',
+    'vnsg_org_brandings'
   ];
 BEGIN
   FOREACH v_t IN ARRAY v_strict_tenant_tables LOOP
@@ -331,6 +345,30 @@ CREATE POLICY vnsg_rls_system_modules_root_write ON public.vnsg_system_modules
   WITH CHECK (
     current_user = 'vnsg_app_role'
     OR public.vnsg_current_actor_role() = 'ROOT_ADMIN'
+  );
+
+-- Policy cho vnsg_asset_groups (5 nhóm lõi đọc chung & chỉ ROOT_ADMIN sửa/xóa; nhóm riêng cô lập theo tenant_id)
+DROP POLICY IF EXISTS vnsg_rls_asset_groups_read ON public.vnsg_asset_groups;
+CREATE POLICY vnsg_rls_asset_groups_read ON public.vnsg_asset_groups
+  FOR SELECT
+  USING (
+    is_system_core = true
+    OR tenant_id = public.vnsg_current_tenant_uuid()
+    OR (current_user = 'vnsg_app_role' AND public.vnsg_current_tenant_uuid() IS NULL)
+  );
+
+DROP POLICY IF EXISTS vnsg_rls_asset_groups_write ON public.vnsg_asset_groups;
+CREATE POLICY vnsg_rls_asset_groups_write ON public.vnsg_asset_groups
+  FOR ALL
+  USING (
+    (is_system_core = false AND tenant_id = public.vnsg_current_tenant_uuid())
+    OR public.vnsg_current_actor_role() = 'ROOT_ADMIN'
+    OR current_user = 'vnsg_app_role'
+  )
+  WITH CHECK (
+    (is_system_core = false AND tenant_id = public.vnsg_current_tenant_uuid())
+    OR public.vnsg_current_actor_role() = 'ROOT_ADMIN'
+    OR current_user = 'vnsg_app_role'
   );
 
 -- ============================================================================

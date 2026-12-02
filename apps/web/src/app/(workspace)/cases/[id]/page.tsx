@@ -1,12 +1,12 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import {
   VNSG_STAGE_ORDER,
   type ValuationMethodCode,
-  type VnsgAssetClass,
   type VnsgCaseStage,
   type VnsgChecklistStatus,
 } from '@valuos/shared-types';
@@ -27,9 +27,14 @@ import {
   Calculator,
   FileCheck2,
   Award,
+  UploadCloud,
+  FileSpreadsheet,
+  Download,
+  X,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { SystemProgressBar } from '@/components/ui/system-progress-bar';
 import {
   DataTablePagination,
   usePaginatedList,
@@ -116,7 +121,7 @@ interface CertificateRow {
 interface CaseDetailDto {
   id: string;
   caseCode: string;
-  assetClass: VnsgAssetClass;
+  assetClass: string;
   assetName: string;
   valuationPurpose: string;
   valuationDate: string;
@@ -175,10 +180,34 @@ interface AuditChainResult {
   }>;
 }
 
+interface MatchedOrgTemplate {
+  id: string;
+  templateCode: string;
+  templateName: string;
+  fileName: string;
+  mimeType: string;
+  hasFileContent: boolean;
+  usagePurposes: string[];
+  ocrMappingFields: string[];
+}
+
 interface ReportPreviewDto {
   generatedAtIso: string;
   standardRef: string;
   firm: { legalName: string; taxCode: string; mofCertificateNo: string };
+  branding?: {
+    logoDataUrl: string | null;
+    logoPosition: 'LEFT' | 'CENTER' | 'RIGHT';
+    primaryColorHex: string;
+    accentColorHex: string;
+    headerTitle: string;
+    headerSubtitle: string;
+    headerAddressLine: string;
+    footerLeftText: string;
+    footerRightText: string;
+    watermarkText: string;
+    certificateSampleFileName: string | null;
+  } | null;
   caseInfo: {
     caseCode: string;
     assetClass: string;
@@ -252,9 +281,24 @@ function FullValuationCaseWorkspaceInner() {
   const [auditChain, setAuditChain] = useState<AuditChainResult | null>(null);
   const [qaAudit, setQaAudit] = useState<QaAuditResult | null>(null);
   const [reportPreview, setReportPreview] = useState<ReportPreviewDto | null>(null);
+  const [matchedTemplates, setMatchedTemplates] = useState<MatchedOrgTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // System Progress Bar & Invalid-Document Warning Popup for Checklist Upload & OCR Autofill
+  const [ocrProgress, setOcrProgress] = useState<{
+    visible: boolean;
+    percent: number;
+    label: string;
+    sublabel?: string;
+  }>({ visible: false, percent: 0, label: '' });
+  const [mismatchPopup, setMismatchPopup] = useState<{
+    fileName: string;
+    expectedCategory: string;
+    detectedCategory: string;
+    message: string;
+  } | null>(null);
 
   const [activeTab, setActiveTab] = useState<'checklist' | 'survey' | 'gis' | 'calc' | 'qa' | 'worm'>('checklist');
   const [selectedDocId, setSelectedDocId] = useState<string>('');
@@ -334,6 +378,12 @@ function FullValuationCaseWorkspaceInner() {
       setDetail(caseRes);
       setLicenses(licenseRes);
       setAuditChain(chainRes);
+      vnsgApiRequest<MatchedOrgTemplate[]>(
+        `/templates?assetGroupCode=${encodeURIComponent(caseRes.assetClass)}&workflowStage=${encodeURIComponent(caseRes.currentStage)}&onlyActive=true`,
+        { suppressGlobalProgress: true },
+      )
+        .then((tpls) => setMatchedTemplates(tpls))
+        .catch(() => setMatchedTemplates([]));
       if (caseRes.checklistItems[0] && !selectedDocId) {
         setSelectedDocId(caseRes.checklistItems[0].id);
       }
@@ -673,6 +723,140 @@ function FullValuationCaseWorkspaceInner() {
     });
   }
 
+  async function handleUploadChecklistFile(item: ChecklistItemRow, file: File) {
+    setBanner(null);
+    setMismatchPopup(null);
+    setOcrProgress({
+      visible: true,
+      percent: 16,
+      label: `Đang tải & kiểm tra định dạng tệp "${file.name}"...`,
+      sublabel: `Bước kiểm định chứng từ cho hạng mục ${item.itemCode} (${item.itemName})`,
+    });
+
+    const stepTimer = window.setInterval(() => {
+      setOcrProgress((prev) => {
+        if (!prev.visible || prev.percent >= 88) return prev;
+        const nextPct = Math.min(88, prev.percent + 14);
+        return {
+          ...prev,
+          percent: nextPct,
+          label:
+            nextPct < 55
+              ? `Đang kiểm tra tính hợp lệ & chống nhầm chứng từ (${item.itemCode})...`
+              : 'Đang bóc tách OCR & chuẩn hóa dữ liệu tự động autofill vào hồ sơ...',
+        };
+      });
+    }, 240);
+
+    try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(new Error('FILE_READ_FAILED'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await vnsgApiRequest<{
+        item: ChecklistItemRow;
+        ocrValidation: {
+          valid: boolean;
+          confidenceScore: number;
+          extractedFields: Record<string, string>;
+          autofillAddressFull?: string;
+          autofillAreaM2?: string;
+        };
+      }>(`/checklists/${item.id}/upload-ocr`, {
+        method: 'POST',
+        suppressGlobalProgress: true,
+        body: {
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          fileSizeBytes: file.size,
+          contentBase64,
+        },
+      });
+
+      window.clearInterval(stepTimer);
+      setOcrProgress({
+        visible: true,
+        percent: 100,
+        label: `Kiểm tra hợp lệ & bóc tách OCR thành công (${Math.round(res.ocrValidation.confidenceScore * 100)}%)!`,
+        sublabel: 'Đã tự động autofill các trường dữ liệu vào hồ sơ hiện tại.',
+      });
+
+      if (res.ocrValidation.autofillAreaM2) {
+        setSubjectArea(res.ocrValidation.autofillAreaM2);
+      }
+
+      const filledKeys = Object.keys(res.ocrValidation.extractedFields).filter(
+        (k) => k !== 'ocrSourceDocument' && k !== 'fileName' && k !== 'verifiedMatchLabel',
+      );
+      setSelectedDocId(item.id);
+      setBanner({
+        type: 'success',
+        text: `Chứng từ "${file.name}" HỢP LỆ (${Math.round(res.ocrValidation.confidenceScore * 100)}% khớp ${item.itemCode})!${
+          filledKeys.length > 0
+            ? ` Đã tự động autofill ${filledKeys.length} trường OCR (${filledKeys.join(', ')}) vào hồ sơ.`
+            : ' Đã lưu hồ sơ và sẵn sàng soát xét duyệt.'
+        }`,
+      });
+      await loadWorkspace();
+    } catch (err) {
+      window.clearInterval(stepTimer);
+      if (err instanceof VnsgApiError && err.code === 'DOCUMENT_MISMATCH_REJECTED') {
+        setMismatchPopup({
+          fileName: file.name,
+          expectedCategory: String(err.details?.expectedCategory ?? item.itemName),
+          detectedCategory: String(err.details?.detectedCategory ?? 'Chứng từ không khớp'),
+          message: err.message,
+        });
+      } else {
+        setBanner({
+          type: 'error',
+          text:
+            err instanceof VnsgApiError
+              ? err.message
+              : 'Không thể tải và kiểm tra chứng từ. Vui lòng thử lại.',
+        });
+      }
+    } finally {
+      window.setTimeout(() => {
+        setOcrProgress({ visible: false, percent: 0, label: '' });
+      }, 450);
+    }
+  }
+
+  async function handleDownloadMatchedTemplate(tpl: MatchedOrgTemplate) {
+    setBanner(null);
+    try {
+      const data = await vnsgApiRequest<{
+        fileName: string;
+        mimeType: string;
+        fileContentBase64: string | null;
+      }>(`/templates/${tpl.id}/download`);
+
+      if (data.fileContentBase64) {
+        const href = data.fileContentBase64.startsWith('data:')
+          ? data.fileContentBase64
+          : `data:${data.mimeType};base64,${data.fileContentBase64}`;
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = data.fileName;
+        a.click();
+      } else {
+        setBanner({
+          type: 'success',
+          text: `Đã chọn mẫu biểu "${tpl.templateName}" (${tpl.templateCode}) sẵn sàng ghép dữ liệu OCR & Decimal cho hồ sơ ${detail?.caseCode}.`,
+        });
+      }
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof VnsgApiError ? err.message : 'Không thể tải tệp mẫu biểu.',
+      });
+    }
+  }
+
   return (
     <AppShell
       requireAuth
@@ -724,29 +908,117 @@ function FullValuationCaseWorkspaceInner() {
         </div>
       ) : (
         <div className="space-y-4">
-          {/* 7-Stage Stepper Progress Strip */}
-          <div className="no-print vnsg-glass-card grid grid-cols-2 gap-2 rounded-2xl p-3 sm:grid-cols-4 lg:grid-cols-7">
-            {VNSG_STAGE_ORDER.map((stage, idx) => {
-              const isDone = idx < currentStageIndex;
-              const isCurrent = idx === currentStageIndex;
-              return (
-                <div
-                  key={stage}
-                  className={`rounded-xl border px-3 py-2 text-[11px] font-bold transition ${
-                    isCurrent
-                      ? 'border-[#2f6fed] bg-blue-50/90 text-[#2f6fed] shadow-sm'
-                      : isDone
-                        ? 'border-emerald-200 bg-emerald-50/80 text-emerald-700'
-                        : 'border-white/80 bg-white/50 text-slate-400'
-                  }`}
+          {/* 4a. Thanh tiến trình trực quan 7 bước khép kín từ đầu đến khi kết thúc hồ sơ */}
+          <div className="no-print vnsg-glass-card space-y-3 rounded-2xl p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold text-slate-900">
+                  Tiến trình toàn trình Hồ sơ ({currentStageIndex + 1}/7 giai đoạn)
+                </span>
+                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-black text-[#2f6fed]">
+                  {Math.round(((currentStageIndex + 1) / VNSG_STAGE_ORDER.length) * 100)}%
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Bước hiện tại: <strong className="text-[#8c672b]">{STAGE_LABELS[detail.currentStage]}</strong>
+              </span>
+            </div>
+
+            <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#e3c683]/60 bg-slate-100">
+              <div
+                style={{
+                  width: `${Math.round(((currentStageIndex + 1) / VNSG_STAGE_ORDER.length) * 100)}%`,
+                }}
+                className="h-full rounded-full bg-gradient-to-r from-[#b8821f] via-[#e4b84d] to-[#2f6fed] transition-[width] duration-300"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+              {VNSG_STAGE_ORDER.map((stage, idx) => {
+                const isDone = idx < currentStageIndex;
+                const isCurrent = idx === currentStageIndex;
+                const stageToTab: Record<VnsgCaseStage, typeof activeTab> = {
+                  STAGE_1_INTAKE_CONTRACT: 'checklist',
+                  STAGE_2_CHECKLIST_OCR: 'checklist',
+                  STAGE_3_FIELD_SURVEY: 'survey',
+                  STAGE_4_MARKET_COMPDB: 'gis',
+                  STAGE_5_CALCULATION_AUTODOC: 'calc',
+                  STAGE_6_QA_SIGNING: 'qa',
+                  STAGE_7_ARCHIVE_FLYWHEEL: 'worm',
+                };
+                return (
+                  <button
+                    key={stage}
+                    type="button"
+                    onClick={() => {
+                      pulseStepTransition();
+                      setActiveTab(stageToTab[stage]);
+                    }}
+                    className={`rounded-xl border px-3 py-2 text-left text-[11px] font-bold transition ${
+                      isCurrent
+                        ? 'border-[#2f6fed] bg-blue-50/95 text-[#2f6fed] shadow-sm ring-2 ring-[#2f6fed]/20'
+                        : isDone
+                          ? 'border-emerald-200 bg-emerald-50/85 text-emerald-700 hover:bg-emerald-100/70'
+                          : 'border-white/80 bg-white/60 text-slate-500 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <span
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-black ${
+                            isCurrent
+                              ? 'bg-[#2f6fed] text-white'
+                              : isDone
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <span className="truncate">{STAGE_LABELS[stage]}</span>
+                      </span>
+                      {isDone && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 5. Tự động kéo Mẫu biểu riêng của Tổ chức khớp Nhóm tài sản & Bước hiện tại */}
+          <div className="no-print vnsg-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e3c683]/70 bg-gradient-to-r from-[#fffcf4] via-white to-[#f2f7ff] px-4 py-3 text-xs">
+            <div className="flex items-center gap-2.5">
+              <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#c58e24]" />
+              <div>
+                <p className="font-extrabold text-slate-900">
+                  Mẫu biểu Tổ chức tự động sẵn sàng cho bước {STAGE_LABELS[detail.currentStage]} ({detail.assetClass})
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {matchedTemplates.length > 0
+                    ? `Tìm thấy ${matchedTemplates.length} mẫu biểu chuẩn của công ty bạn — sẵn sàng nhận dữ liệu OCR & bảng tính Decimal.`
+                    : 'Chưa gắn mẫu biểu riêng cho bước này — cấu hình tại Thư viện Mẫu biểu để hệ thống tự kéo ra.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {matchedTemplates.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => void handleDownloadMatchedTemplate(tpl)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#d9b25f]/80 bg-white px-3 py-1.5 text-[11px] font-bold text-[#7a5010] shadow-sm transition hover:bg-amber-50"
                 >
-                  <div className="flex items-center justify-between">
-                    <span>{STAGE_LABELS[stage]}</span>
-                    {isDone && <CheckCircle2 className="h-3.5 w-3.5" />}
-                  </div>
-                </div>
-              );
-            })}
+                  <Download className="h-3.5 w-3.5 text-[#c58e24]" />
+                  {tpl.templateName}
+                </button>
+              ))}
+              <Link
+                href="/templates"
+                className="rounded-full bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+              >
+                Quản lý Mẫu biểu ➔
+              </Link>
+            </div>
           </div>
 
           {banner && (
@@ -827,6 +1099,13 @@ function FullValuationCaseWorkspaceInner() {
                       </div>
                     )}
 
+                    <SystemProgressBar
+                      visible={ocrProgress.visible}
+                      progress={ocrProgress.percent}
+                      label={ocrProgress.label}
+                      sublabel={ocrProgress.sublabel}
+                    />
+
                     <input
                       value={checklistSearch}
                       onChange={(e) => setChecklistSearch(e.target.value)}
@@ -862,14 +1141,46 @@ function FullValuationCaseWorkspaceInner() {
                               <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
                                 {item.status}
                               </span>
+                              {item.ocrConfidenceScore != null && Number(item.ocrConfidenceScore) > 0 && (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
+                                  OCR {Math.round(Number(item.ocrConfidenceScore) * 100)}%
+                                </span>
+                              )}
                             </div>
                             <p className="mt-1 text-xs font-bold text-slate-900">{item.itemName}</p>
+                            {item.ocrExtractedJson && Object.keys(item.ocrExtractedJson).length > 0 && (
+                              <p className="mt-1 text-[11px] font-medium text-emerald-800">
+                                Tự động OCR:{' '}
+                                {Object.entries(item.ocrExtractedJson)
+                                  .filter(([k]) => !['ocrSourceDocument', 'verifiedMatchLabel'].includes(k))
+                                  .slice(0, 4)
+                                  .map(([k, v]) => `${k}: ${v}`)
+                                  .join(' • ')}
+                              </p>
+                            )}
                             {item.waiverReason && (
                               <p className="mt-1 text-[11px] text-amber-800">Miễn trừ: {item.waiverReason}</p>
                             )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="vnsg-cobalt-btn inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold"
+                            >
+                              <UploadCloud className="h-3 w-3" />
+                              Up file &amp; OCR
+                              <input
+                                type="file"
+                                accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,.txt"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) void handleUploadChecklistFile(item, f);
+                                }}
+                              />
+                            </label>
                             {canVerifyChecklist && item.status !== 'VERIFIED' && (
                               <button
                                 type="button"
@@ -1575,17 +1886,68 @@ function FullValuationCaseWorkspaceInner() {
                       </div>
                     )}
 
-                    {/* Printable TT 30/2024 Auto-Doc Report Preview */}
+                    {/* Printable TT 30/2024 Branded Certificate & Report Preview (Học Logo/Header/Footer Tổ chức) */}
                     {reportPreview && (
-                      <div className="rounded-2xl border border-slate-300 bg-white p-6 text-xs text-slate-900 shadow-sm">
-                        <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-                          <div>
-                            <p className="font-black uppercase text-[#1e3a8a]">
-                              {reportPreview.firm.legalName}
-                            </p>
-                            <p className="text-[11px] text-slate-500">
-                              MST: {reportPreview.firm.taxCode} • GCN Bộ Tài chính: {reportPreview.firm.mofCertificateNo}
-                            </p>
+                      <div
+                        style={{
+                          borderColor: reportPreview.branding?.accentColorHex ?? '#cbd5e1',
+                        }}
+                        className="relative overflow-hidden rounded-2xl border-2 bg-white p-6 text-xs text-slate-900 shadow-sm"
+                      >
+                        {reportPreview.branding?.watermarkText && (
+                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.05]">
+                            <span className="rotate-[-24deg] text-5xl font-black uppercase tracking-[0.2em] text-slate-900">
+                              {reportPreview.branding.watermarkText}
+                            </span>
+                          </div>
+                        )}
+                        <div
+                          style={{
+                            borderBottomColor: reportPreview.branding?.accentColorHex ?? '#e2e8f0',
+                          }}
+                          className={`relative z-10 flex flex-wrap items-start justify-between gap-4 border-b-2 pb-4 ${
+                            reportPreview.branding?.logoPosition === 'CENTER'
+                              ? 'flex-col items-center text-center'
+                              : reportPreview.branding?.logoPosition === 'RIGHT'
+                                ? 'flex-row-reverse'
+                                : ''
+                          }`}
+                        >
+                          <div
+                            className={`flex items-center gap-3 ${
+                              reportPreview.branding?.logoPosition === 'CENTER' ? 'flex-col' : ''
+                            }`}
+                          >
+                            {reportPreview.branding?.logoDataUrl && (
+                              <Image
+                                src={reportPreview.branding.logoDataUrl}
+                                alt="Logo tổ chức"
+                                width={64}
+                                height={64}
+                                unoptimized
+                                className="h-14 w-auto max-w-[120px] object-contain"
+                              />
+                            )}
+                            <div>
+                              <p
+                                style={{ color: reportPreview.branding?.primaryColorHex ?? '#1e3a8a' }}
+                                className="text-sm font-black uppercase"
+                              >
+                                {reportPreview.branding?.headerTitle || reportPreview.firm.legalName}
+                              </p>
+                              {reportPreview.branding?.headerSubtitle && (
+                                <p
+                                  style={{ color: reportPreview.branding?.accentColorHex ?? '#8c672b' }}
+                                  className="text-[11px] font-bold"
+                                >
+                                  {reportPreview.branding.headerSubtitle}
+                                </p>
+                              )}
+                              <p className="text-[11px] text-slate-500">
+                                {reportPreview.branding?.headerAddressLine ||
+                                  `MST: ${reportPreview.firm.taxCode} • GCN Bộ Tài chính: ${reportPreview.firm.mofCertificateNo}`}
+                              </p>
+                            </div>
                           </div>
                           <button
                             type="button"
@@ -1593,23 +1955,26 @@ function FullValuationCaseWorkspaceInner() {
                             className="no-print vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold"
                           >
                             <Printer className="h-3.5 w-3.5" />
-                            In / Xuất PDF TT 30
+                            In / Xuất PDF chuẩn Tổ chức
                           </button>
                         </div>
-                        <h4 className="mt-4 text-center text-base font-black uppercase">
-                          BÁO CÁO KẾT QUẢ THẨM ĐỊNH GIÁ (ZERO-REENTRY)
+                        <h4
+                          style={{ color: reportPreview.branding?.primaryColorHex ?? '#0f172a' }}
+                          className="relative z-10 mt-4 text-center text-base font-black uppercase"
+                        >
+                          CHỨNG THƯ &amp; BÁO CÁO KẾT QUẢ THẨM ĐỊNH GIÁ (ZERO-REENTRY)
                         </h4>
-                        <p className="text-center text-[11px] text-slate-500">
+                        <p className="relative z-10 text-center text-[11px] text-slate-500">
                           {reportPreview.standardRef} • Mã hồ sơ: {reportPreview.caseInfo.caseCode}
                         </p>
-                        <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3">
+                        <div className="relative z-10 mt-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3">
                           <div><strong>Tài sản:</strong> {reportPreview.caseInfo.assetName}</div>
                           <div><strong>Khách hàng:</strong> {reportPreview.caseInfo.clientName}</div>
                           <div><strong>Mục đích:</strong> {reportPreview.caseInfo.valuationPurpose}</div>
                           <div><strong>Thời điểm TĐG:</strong> {reportPreview.caseInfo.valuationDate.slice(0, 10)}</div>
                         </div>
                         {reportPreview.calculation && (
-                          <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+                          <div className="relative z-10 mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3">
                             <p className="font-bold text-[#1d4ed8]">
                               Kết quả định giá chốt (v{reportPreview.calculation.versionNo} • {reportPreview.calculation.methodCode}):
                             </p>
@@ -1621,6 +1986,15 @@ function FullValuationCaseWorkspaceInner() {
                                 <strong>Giải trình chuyên môn:</strong> {reportPreview.calculation.overrideJustification}
                               </p>
                             )}
+                          </div>
+                        )}
+                        {(reportPreview.branding?.footerLeftText || reportPreview.branding?.footerRightText) && (
+                          <div
+                            style={{ borderTopColor: reportPreview.branding?.accentColorHex ?? '#e2e8f0' }}
+                            className="relative z-10 mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-[10px] font-semibold text-slate-500"
+                          >
+                            <span>{reportPreview.branding.footerLeftText}</span>
+                            <span>{reportPreview.branding.footerRightText}</span>
                           </div>
                         )}
                       </div>
@@ -1683,6 +2057,64 @@ function FullValuationCaseWorkspaceInner() {
                 )}
               </div>
             </section>
+          </div>
+        </div>
+      )}
+      {/* Popup Cảnh báo Chứng từ không hợp lệ / Up sai file cho bước hiện tại (Req 4b) */}
+      {mismatchPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="no-print fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
+        >
+          <div className="vnsg-glass-shell w-full max-w-lg overflow-hidden rounded-[26px] border-2 border-rose-300 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+                  <AlertTriangle className="h-6 w-6" />
+                </span>
+                <div>
+                  <h3 className="text-base font-black text-rose-800">
+                    Cảnh báo: Chứng từ tải lên không hợp lệ!
+                  </h3>
+                  <p className="mt-0.5 text-xs font-semibold text-slate-500">
+                    Tệp vừa chọn: <strong className="font-mono text-slate-800">{mismatchPopup.fileName}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMismatchPopup(null)}
+                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800"
+                aria-label="Đóng cảnh báo"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2 rounded-2xl border border-rose-200 bg-rose-50/80 p-4 text-xs text-rose-950">
+              <p className="font-bold leading-relaxed">{mismatchPopup.message}</p>
+              <div className="grid grid-cols-1 gap-1.5 pt-1 text-[11px] sm:grid-cols-2">
+                <div className="rounded-xl bg-white/90 px-3 py-2">
+                  <span className="text-slate-400">Yêu cầu bước này:</span>
+                  <p className="font-bold text-emerald-800">{mismatchPopup.expectedCategory}</p>
+                </div>
+                <div className="rounded-xl bg-white/90 px-3 py-2">
+                  <span className="text-slate-400">Hệ thống nhận diện:</span>
+                  <p className="font-bold text-rose-700">{mismatchPopup.detectedCategory}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMismatchPopup(null)}
+                className="vnsg-cobalt-btn rounded-full px-5 py-2 text-xs font-bold"
+              >
+                Đã hiểu — Tải lại đúng chứng từ hợp lệ
+              </button>
+            </div>
           </div>
         </div>
       )}

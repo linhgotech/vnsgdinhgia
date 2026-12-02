@@ -10,6 +10,10 @@ import {
 import { CalculationsService } from '../src/calculations/calculations.service';
 import { GovernanceService } from '../src/governance/governance.service';
 import { RootAdminService } from '../src/root-admin/root-admin.service';
+import { validateAndExtractChecklistDocument } from '../src/checklists/document-ocr-validator';
+import { AssetGroupsService } from '../src/asset-groups/asset-groups.service';
+import { TemplatesService } from '../src/templates/templates.service';
+import { GmailMailerService } from '../src/auth/gmail-mailer.service';
 
 describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Verification, RBAC & Decimal Engine', () => {
   const tenantId = '11111111-1111-4111-8111-111111111111';
@@ -544,5 +548,219 @@ describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Veri
     );
     expect(deletedOrg.deleted).toBe(true);
     expect(deletedOrg.tenantCode).toBe('DG-AB12-CD34');
+  });
+
+  test('Kiểm tra OCR Chứng từ từng bước: chấp nhận Sổ hồng hợp lệ + autofill, chặn file sai loại & file giả mạo magic bytes', () => {
+    // 1. Sổ hồng PDF hợp lệ -> tự động nhận diện & bóc tách thông tin autofill
+    const validPdf = Buffer.from(
+      '%PDF-1.4\nGIAY CHUNG NHAN QUYEN SU DUNG DAT\nSo vao so: CS123456\nThua dat so: 48, To ban do so: 12\nDien tich dat: 125.5 m2\nDia chi: 120 Nguyen Thi Minh Khai, Quan 1, TP Ho Chi Minh\n%%EOF',
+      'utf8',
+    ).toString('base64');
+
+    const okResult = validateAndExtractChecklistDocument({
+      itemCode: 'RE_GCN_QSDD',
+      itemName: 'Giấy chứng nhận quyền sử dụng đất (Sổ hồng)',
+      fileName: 'so_hong_quan1.pdf',
+      mimeType: 'application/pdf',
+      contentBase64: validPdf,
+    });
+    expect(okResult.valid).toBe(true);
+    expect(okResult.confidenceScore).toBeGreaterThanOrEqual(0.86);
+    expect(okResult.autofillAreaM2).toBe('125.5');
+    expect(okResult.extractedFields.soThua).toBe('48');
+    expect(okResult.extractedFields.toBanDo).toBe('12');
+
+    // 2. Người dùng cố tình up Giấy đăng ký xe vào mục Sổ hồng BĐS -> Bị chặn ngay!
+    const wrongVehiclePdf = Buffer.from(
+      '%PDF-1.4\nGIAY DANG KY XE O TO\nBien so xe: 51H-888.99\nSo khung: RLH12345678\nSo may: K20Z12345\n%%EOF',
+      'utf8',
+    ).toString('base64');
+
+    const mismatchResult = validateAndExtractChecklistDocument({
+      itemCode: 'RE_GCN_QSDD',
+      itemName: 'Giấy chứng nhận quyền sử dụng đất (Sổ hồng)',
+      fileName: 'cavet_xe_oto.pdf',
+      mimeType: 'application/pdf',
+      contentBase64: wrongVehiclePdf,
+    });
+    expect(mismatchResult.valid).toBe(false);
+    expect(mismatchResult.rejectionReason).toContain('tải nhầm chứng từ');
+
+    // 3. Tệp giả mạo đuôi .pdf (thực chất là .exe MZ header) -> Bị chặn ở tầng Magic Bytes!
+    const forgedExeAsPdf = Buffer.from('MZ\x90\x00FAKE_EXE_PAYLOAD', 'binary').toString('base64');
+    const forgedResult = validateAndExtractChecklistDocument({
+      itemCode: 'RE_GCN_QSDD',
+      itemName: 'Giấy chứng nhận quyền sử dụng đất',
+      fileName: 'so_hong_gia_mao.pdf',
+      mimeType: 'application/pdf',
+      contentBase64: forgedExeAsPdf,
+    });
+    expect(forgedResult.valid).toBe(false);
+    expect(forgedResult.detectedCategory).toContain('không hợp lệ');
+  });
+
+  test('Bảo vệ 5 Nhóm Tài sản chuẩn Hệ thống (chỉ ROOT_ADMIN được sửa/xóa) & Cho phép Tổ chức tự tạo Nhóm riêng', async () => {
+    const coreGroupId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const customGroupId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+    mockPrisma.vnsgAssetGroup = {
+      count: jest.fn().mockResolvedValue(5),
+      findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockImplementation(async ({ where }) => {
+        if (where.id === coreGroupId) {
+          return {
+            id: coreGroupId,
+            tenantId: null,
+            code: 'REAL_ESTATE',
+            shortCode: 'BĐS',
+            name: 'Bất động sản',
+            legalRef: 'Thông tư 42/2024/TT-BTC',
+            description: 'Nhóm lõi',
+            defaultValuationMethod: 'COMPARISON_RE_TT42',
+            colorHex: '#3B7BF8',
+            isSystemCore: true,
+            isActive: true,
+            sortOrder: 10,
+            updatedAt: new Date(),
+          };
+        }
+        if (where.id === customGroupId) {
+          return {
+            id: customGroupId,
+            tenantId: tenantBId,
+            code: 'SOLAR_PLANT',
+            shortCode: 'ĐMT',
+            name: 'Dự án Điện mặt trời',
+            legalRef: 'TT 30–42/2024',
+            description: 'Nhà máy điện mặt trời áp mái',
+            defaultValuationMethod: 'DCF_NAV_ENTERPRISE_TT36',
+            colorHex: '#F59E0B',
+            isSystemCore: false,
+            isActive: true,
+            sortOrder: 100,
+            updatedAt: new Date(),
+          };
+        }
+        return null;
+      }),
+      create: jest.fn().mockImplementation(async ({ data }) => ({
+        id: customGroupId,
+        ...data,
+        updatedAt: new Date(),
+      })),
+      update: jest.fn().mockImplementation(async ({ where, data }) => ({
+        id: where.id,
+        tenantId: null,
+        code: 'REAL_ESTATE',
+        shortCode: 'BĐS',
+        name: data.name ?? 'Bất động sản',
+        legalRef: 'Thông tư 42/2024/TT-BTC',
+        description: 'Nhóm lõi',
+        defaultValuationMethod: 'COMPARISON_RE_TT42',
+        colorHex: '#3B7BF8',
+        isSystemCore: true,
+        isActive: true,
+        sortOrder: 10,
+        updatedAt: new Date(),
+      })),
+      delete: jest.fn().mockResolvedValue({ id: customGroupId }),
+    };
+
+    const assetGroupsService = new AssetGroupsService(
+      mockPrisma as unknown as PrismaService,
+      shield,
+    );
+
+    // 1. Giám đốc Tổ chức tạo nhóm riêng thành công
+    const createdCustom = await assetGroupsService.createCustomGroup(
+      tenantBId,
+      { userId, role: 'DIRECTOR' },
+      {
+        code: 'SOLAR_PLANT',
+        shortCode: 'ĐMT',
+        name: 'Dự án Điện mặt trời',
+        legalRef: 'TT 30–42/2024',
+        description: 'Nhà máy điện mặt trời áp mái và trang trại năng lượng tái tạo',
+        defaultValuationMethod: 'DCF_NAV_ENTERPRISE_TT36',
+        colorHex: '#F59E0B',
+        sortOrder: 100,
+      },
+    );
+    expect(createdCustom.code).toBe('SOLAR_PLANT');
+    expect(createdCustom.isSystemCore).toBe(false);
+
+    // 2. Giám đốc & SUPER_ADMIN bị chặn sửa/xóa 5 Nhóm chuẩn Hệ thống (403 ROOT_ADMIN_REQUIRED)
+    await expect(
+      assetGroupsService.updateGroup(
+        tenantBId,
+        { userId, role: 'DIRECTOR' },
+        coreGroupId,
+        { name: 'Cố sửa nhóm lõi' },
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { error: { code: 'ROOT_ADMIN_REQUIRED' } },
+    });
+
+    await expect(
+      assetGroupsService.deleteGroup(tenantBId, { userId, role: 'SUPER_ADMIN' }, coreGroupId),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { error: { code: 'ROOT_ADMIN_REQUIRED' } },
+    });
+
+    // 3. ROOT_ADMIN ĐƯỢC PHÉP chỉnh sửa Nhóm chuẩn Hệ thống
+    const rootEdited = await assetGroupsService.updateGroup(
+      tenantId,
+      { userId, role: 'ROOT_ADMIN' },
+      coreGroupId,
+      { name: 'Bất động sản (Cập nhật Root)' },
+    );
+    expect(rootEdited.name).toBe('Bất động sản (Cập nhật Root)');
+
+    // 4. Giám đốc được xóa nhóm riêng thuộc tổ chức của mình
+    const deletedCustom = await assetGroupsService.deleteGroup(
+      tenantBId,
+      { userId, role: 'DIRECTOR' },
+      customGroupId,
+    );
+    expect(deletedCustom.deleted).toBe(true);
+  });
+
+  test('Thư viện Mẫu biểu Tổ chức & Học bố cục Chứng thư chặn tệp giả mạo + Mailer OTP đa kênh hoạt động chuẩn', async () => {
+    mockPrisma.vnsgOrgBranding = {
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({ tenantId }),
+    };
+
+    const templatesService = new TemplatesService(
+      mockPrisma as unknown as PrismaService,
+      shield,
+    );
+
+    // Chặn file mẫu chứng thư giả mạo magic bytes
+    const badSampleB64 = Buffer.from('NOT_A_DOCX_OR_PDF_FILE', 'utf8').toString('base64');
+    await expect(
+      templatesService.analyzeCertificateSample(tenantId, userId, {
+        fileName: 'mau_chung_thu.docx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        contentBase64: badSampleB64,
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { error: { code: 'INVALID_CERTIFICATE_SAMPLE' } },
+    });
+
+    // Kiểm tra Mailer OTP ở chế độ test/local fallback an toàn
+    const mailer = new GmailMailerService();
+    const delivery = await mailer.sendOtpEmail({
+      toEmail: 'kiemthu@gmail.com',
+      otpCode: '654321',
+      purpose: 'RESET_PASSWORD',
+      expiresMinutes: 5,
+    });
+    expect(delivery.channel).toBe('DEV_PREVIEW');
+    expect(delivery.devOtpCode).toBe('654321');
   });
 });

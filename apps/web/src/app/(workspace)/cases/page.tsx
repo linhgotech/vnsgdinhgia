@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   VNSG_STAGE_ORDER,
-  type VnsgAssetClass,
   type VnsgCaseStage,
   type VnsgSlaState,
 } from '@valuos/shared-types';
@@ -32,7 +31,7 @@ import { VnsgApiError, vnsgApiRequest } from '@/lib/api-client';
 interface KanbanCaseRow {
   id: string;
   caseCode: string;
-  assetClass: VnsgAssetClass;
+  assetClass: string;
   assetName: string;
   clientName: string;
   currentStage: VnsgCaseStage;
@@ -54,6 +53,21 @@ const STAGE_TITLES: Record<VnsgCaseStage, string> = {
   STAGE_7_ARCHIVE_FLYWHEEL: '7. WORM 10 Năm',
 };
 
+interface AssetGroupOption {
+  code: string;
+  name: string;
+  legalRef: string;
+  isSystemCore: boolean;
+}
+
+const DEFAULT_ASSET_GROUP_OPTIONS: AssetGroupOption[] = [
+  { code: 'REAL_ESTATE', name: 'Bất động sản', legalRef: 'TT 42', isSystemCore: true },
+  { code: 'MACHINERY', name: 'Máy móc thiết bị', legalRef: 'TT 32', isSystemCore: true },
+  { code: 'VEHICLE', name: 'Phương tiện vận tải', legalRef: 'TT 32', isSystemCore: true },
+  { code: 'ENTERPRISE', name: 'Doanh nghiệp', legalRef: 'TT 36', isSystemCore: true },
+  { code: 'INTANGIBLE', name: 'Tài sản vô hình', legalRef: 'TT 37', isSystemCore: true },
+];
+
 function KanbanCasesInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -61,6 +75,7 @@ function KanbanCasesInner() {
   const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
 
   const [cases, setCases] = useState<KanbanCaseRow[]>([]);
+  const [assetGroups, setAssetGroups] = useState<AssetGroupOption[]>(DEFAULT_ASSET_GROUP_OPTIONS);
   const [loading, setLoading] = useState(true);
   const [assetFilter, setAssetFilter] = useState('ALL');
   const [slaFilter, setSlaFilter] = useState('ALL');
@@ -70,7 +85,7 @@ function KanbanCasesInner() {
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   // Stage 1 Intake + Conflict Check Form State
-  const [assetClass, setAssetClass] = useState<VnsgAssetClass>('REAL_ESTATE');
+  const [assetClass, setAssetClass] = useState<string>('REAL_ESTATE');
   const [assetName, setAssetName] = useState('');
   const [valuationPurpose, setValuationPurpose] = useState('Thế chấp vay vốn Ngân hàng');
   const [valuationDate, setValuationDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -98,6 +113,11 @@ function KanbanCasesInner() {
   useEffect(() => {
     if (!user) return;
     void loadCases();
+    vnsgApiRequest<AssetGroupOption[]>('/asset-groups', { suppressGlobalProgress: true })
+      .then((rows) => {
+        if (rows.length > 0) setAssetGroups(rows);
+      })
+      .catch(() => undefined);
   }, [user]);
 
   useEffect(() => {
@@ -218,12 +238,11 @@ function KanbanCasesInner() {
                 onChange={setAssetFilter}
                 searchPlaceholder="Tìm nhóm tài sản..."
                 options={[
-                  { value: 'ALL', label: 'Tất cả 5 nhóm tài sản' },
-                  { value: 'REAL_ESTATE', label: 'Bất động sản (TT 42)' },
-                  { value: 'MACHINERY', label: 'Máy móc thiết bị (TT 32)' },
-                  { value: 'VEHICLE', label: 'Phương tiện vận tải (TT 32)' },
-                  { value: 'ENTERPRISE', label: 'Doanh nghiệp (TT 36)' },
-                  { value: 'INTANGIBLE', label: 'Tài sản vô hình (TT 37)' },
+                  { value: 'ALL', label: `Tất cả ${assetGroups.length} nhóm tài sản` },
+                  ...assetGroups.map((g) => ({
+                    value: g.code,
+                    label: `${g.name} (${g.isSystemCore ? g.legalRef : 'Nhóm riêng'})`,
+                  })),
                 ]}
               />
             </div>
@@ -507,16 +526,13 @@ function KanbanCasesInner() {
                   </label>
                   <SearchableSelect
                     value={assetClass}
-                    onChange={(val) => setAssetClass(val as VnsgAssetClass)}
+                    onChange={(val) => setAssetClass(val)}
                     searchPlaceholder="Tìm nhanh nhóm tài sản..."
                     buttonClassName="py-2.5 font-bold"
-                    options={[
-                      { value: 'REAL_ESTATE', label: 'Bất động sản (Thông tư 42/2024)' },
-                      { value: 'MACHINERY', label: 'Máy móc thiết bị (Thông tư 32/2024)' },
-                      { value: 'VEHICLE', label: 'Phương tiện vận tải (Thông tư 32/2024)' },
-                      { value: 'ENTERPRISE', label: 'Doanh nghiệp (Thông tư 36/2024)' },
-                      { value: 'INTANGIBLE', label: 'Tài sản vô hình (Thông tư 37/2024)' },
-                    ]}
+                    options={assetGroups.map((g) => ({
+                      value: g.code,
+                      label: `${g.name} (${g.isSystemCore ? g.legalRef : 'Nhóm riêng Tổ chức'})`,
+                    }))}
                   />
                 </div>
                 <div>

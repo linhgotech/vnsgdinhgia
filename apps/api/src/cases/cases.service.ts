@@ -62,7 +62,14 @@ export class CasesService {
     const stage1Minutes = VNSG_LEGAL_THRESHOLDS.statutory_guardrails.stage_1_intake_sla_minutes;
     const slaDeadlineAt = new Date(Date.now() + stage1Minutes * 60 * 1000);
 
-    const checklistTemplate = getChecklistTemplateForAsset(dto.assetClass as VnsgAssetClass);
+    const coreAssetClasses = ['REAL_ESTATE', 'MACHINERY', 'VEHICLE', 'ENTERPRISE', 'INTANGIBLE'];
+    const checklistItemsData = coreAssetClasses.includes(dto.assetClass)
+      ? getChecklistTemplateForAsset(dto.assetClass as VnsgAssetClass).items
+      : [
+          { code: `${dto.assetClass}_LEGAL_OWNER`, name: 'Hồ sơ pháp lý chứng minh quyền sở hữu / quyền sử dụng tài sản', is_mandatory: true, allow_director_waiver: false },
+          { code: `${dto.assetClass}_SPEC_TECH`, name: 'Hồ sơ thông số kỹ thuật / hiện trạng tài sản thẩm định', is_mandatory: true, allow_director_waiver: true },
+          { code: `${dto.assetClass}_CONTRACT_REQ`, name: 'Hợp đồng / Giấy yêu cầu thẩm định giá & Bản kê tài sản', is_mandatory: true, allow_director_waiver: false },
+        ];
 
     const createdCase = await this.prisma.vnsgValuationCase.create({
       data: {
@@ -90,7 +97,7 @@ export class CasesService {
           },
         },
         checklistItems: {
-          create: checklistTemplate.items.map((item) => ({
+          create: checklistItemsData.map((item) => ({
             tenantId,
             itemCode: item.code,
             itemName: item.name,
@@ -665,7 +672,10 @@ export class CasesService {
 
   public async buildAutoDocReportPreview(tenantId: string, caseId: string) {
     const detail = await this.getCaseDetail(tenantId, caseId);
-    const tenant = await this.prisma.vnsgTenant.findUnique({ where: { id: tenantId } });
+    const [tenant, branding] = await Promise.all([
+      this.prisma.vnsgTenant.findUnique({ where: { id: tenantId } }),
+      this.prisma.vnsgOrgBranding.findUnique({ where: { tenantId } }).catch(() => null),
+    ]);
     const lockedSheet = detail.calculationSheets.find((s) => s.isLocked) ?? detail.calculationSheets[0] ?? null;
     const latestCert = detail.certificates[0] ?? null;
 
@@ -673,10 +683,25 @@ export class CasesService {
       generatedAtIso: new Date().toISOString(),
       standardRef: 'Thông tư 30/2024/TT-BTC • Luật Giá 16/2023/QH15',
       firm: {
-        legalName: tenant?.legalName ?? 'Doanh nghiệp Thẩm định giá ĐỊNH GIÁ Toàn Trình',
+        legalName: tenant?.legalName ?? 'Doanh nghiệp Thẩm định giá ĐỊNH GIÁ Tự Động Toàn Trình',
         taxCode: tenant?.taxCode ?? '',
         mofCertificateNo: tenant?.mofCertificateNo ?? '',
       },
+      branding: branding
+        ? {
+            logoDataUrl: branding.logoDataUrl,
+            logoPosition: branding.logoPosition,
+            primaryColorHex: branding.primaryColorHex,
+            accentColorHex: branding.accentColorHex,
+            headerTitle: branding.headerTitle ?? tenant?.legalName ?? '',
+            headerSubtitle: branding.headerSubtitle ?? '',
+            headerAddressLine: branding.headerAddressLine ?? '',
+            footerLeftText: branding.footerLeftText ?? '',
+            footerRightText: branding.footerRightText ?? '',
+            watermarkText: branding.watermarkText ?? '',
+            certificateSampleFileName: branding.certificateSampleFileName ?? null,
+          }
+        : null,
       caseInfo: {
         caseCode: detail.caseCode,
         assetClass: detail.assetClass,

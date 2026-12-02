@@ -31,6 +31,10 @@ import { NotificationsService } from './notifications/notifications.service';
 import { NotificationsController } from './notifications/notifications.controller';
 import { RootAdminService } from './root-admin/root-admin.service';
 import { RootAdminController } from './root-admin/root-admin.controller';
+import { TemplatesService } from './templates/templates.service';
+import { TemplatesController } from './templates/templates.controller';
+import { AssetGroupsService } from './asset-groups/asset-groups.service';
+import { AssetGroupsController } from './asset-groups/asset-groups.controller';
 
 @Module({
   controllers: [
@@ -45,6 +49,8 @@ import { RootAdminController } from './root-admin/root-admin.controller';
     CertificatesController,
     NotificationsController,
     RootAdminController,
+    TemplatesController,
+    AssetGroupsController,
     GrowthController,
     SeoController,
   ],
@@ -57,6 +63,8 @@ import { RootAdminController } from './root-admin/root-admin.controller';
     },
     NotificationsService,
     RootAdminService,
+    TemplatesService,
+    AssetGroupsService,
     GmailMailerService,
     TaxCodeLookupService,
     AuthCaptchaService,

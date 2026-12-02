@@ -52,9 +52,13 @@ const EnvSchema = z.object({
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  SMTP_FROM_NAME: z.string().default('ĐỊNH GIÁ Toàn Trình'),
+  SMTP_FROM_NAME: z.string().default('ĐỊNH GIÁ Tự Động Toàn Trình'),
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z.string().optional(),
+  BREVO_API_KEY: z.string().optional(),
+  BREVO_FROM_EMAIL: z.string().optional(),
+  GMAIL_WEBHOOK_URL: z.string().url().optional(),
+  GMAIL_WEBHOOK_SECRET: z.string().optional(),
 });
 
 export type VnsgEnv = z.infer<typeof EnvSchema> & {

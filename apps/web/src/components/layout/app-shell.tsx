@@ -21,10 +21,15 @@ import {
   Menu,
   X,
   Plus,
+  FileSpreadsheet,
+  Boxes,
+  ClipboardCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { GoldenBellNotifications } from '@/components/ui/golden-bell-notifications';
 import { UserProfileModal } from '@/components/ui/user-profile-modal';
+import { WorkChecklistModal } from '@/components/ui/work-checklist-modal';
 import { useRbac, useVnsgSessionStore } from '@/hooks/use-rbac';
 import { useUiTransitionStore } from '@/hooks/use-ui-transition';
 import { vnsgApiRequest } from '@/lib/api-client';
@@ -42,6 +47,8 @@ const NAV_ITEMS = [
   { href: '/dashboard', label: 'Tổng quan', icon: LayoutDashboard, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_DASHBOARD' },
   { href: '/cases', label: 'Hồ sơ Thẩm định', icon: FolderKanban, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_CASES_7STAGE' },
   { href: '/comparables', label: 'Tài sản so sánh & GIS', icon: MapPinned, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_COMP_GIS' },
+  { href: '/templates', label: 'Thư viện Mẫu biểu', icon: FileSpreadsheet, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: '' },
+  { href: '/asset-groups', label: 'Nhóm Tài sản', icon: Boxes, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: '' },
   { href: '/certificates', label: 'Chứng thư & Pháp chế', icon: Award, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_CERT_GOVERNANCE' },
   { href: '/organizations', label: 'Quản trị Tổ chức', icon: Building2, authOnly: true, rootOnly: false, multiOrgOnly: true, moduleCode: '' },
   { href: '/root-admin', label: 'Quản trị Root Admin', icon: Crown, authOnly: true, rootOnly: true, multiOrgOnly: false, moduleCode: '' },
@@ -63,10 +70,15 @@ export function AppShell({
   const hydrateSession = useVnsgSessionStore((s) => s.hydrateSession);
   const logout = useVnsgSessionStore((s) => s.logout);
   const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
+  const splashOpen = useUiTransitionStore((s) => s.splashOpen);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false); // Mặc định mở rộng theo yêu cầu
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false); // Mặc định mở rộng
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [workChecklistOpen, setWorkChecklistOpen] = useState(false);
+  const [workTaskCount, setWorkTaskCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModuleCodes, setActiveModuleCodes] = useState<string[] | null>(null);
 
@@ -77,6 +89,7 @@ export function AppShell({
   useEffect(() => {
     vnsgApiRequest<Array<{ moduleCode: string; isEnabled: boolean }>>('/system-modules/active', {
       authenticated: false,
+      suppressGlobalProgress: true,
     })
       .then((mods) => setActiveModuleCodes(mods.filter((m) => m.isEnabled).map((m) => m.moduleCode)))
       .catch(() => setActiveModuleCodes(null));
@@ -88,10 +101,30 @@ export function AppShell({
     }
   }, [requireAuth, hydrated, user, router]);
 
-  async function handleSignOut() {
-    pulseStepTransition();
-    await logout();
-    router.replace('/');
+  // Tự động bật Popup Checklist việc cần làm ngay khi vừa đăng nhập vào không gian làm việc (sau khi splash tắt)
+  useEffect(() => {
+    if (!requireAuth || !hydrated || !user || splashOpen) return;
+    if (typeof window === 'undefined') return;
+    const key = `vnsg_work_checklist_shown_${user.id}`;
+    if (!window.sessionStorage.getItem(key)) {
+      window.sessionStorage.setItem(key, '1');
+      setWorkChecklistOpen(true);
+    }
+  }, [requireAuth, hydrated, user, splashOpen]);
+
+  async function handleConfirmSignOut() {
+    setSigningOut(true);
+    try {
+      if (typeof window !== 'undefined' && user) {
+        window.sessionStorage.removeItem(`vnsg_work_checklist_shown_${user.id}`);
+      }
+      pulseStepTransition();
+      await logout();
+      setLogoutConfirmOpen(false);
+      router.replace('/');
+    } finally {
+      setSigningOut(false);
+    }
   }
 
   if (requireAuth && (!hydrated || !user)) {
@@ -123,7 +156,7 @@ export function AppShell({
   return (
     <div className="min-h-screen p-2.5 sm:p-4 lg:p-5">
       <div className="vnsg-glass-shell mx-auto flex min-h-[calc(100vh-2.5rem)] max-w-[1680px] overflow-hidden rounded-[28px]">
-        {/* Desktop Collapsible Frosted Glass Sidebar (Mặc định mở rộng, thu gọn về bên trái) */}
+        {/* Desktop Collapsible Frosted Glass Sidebar */}
         <aside
           className={`no-print hidden shrink-0 flex-col border-r border-white/75 bg-white/35 transition-all duration-200 lg:flex ${
             sidebarCollapsed ? 'w-[82px] items-center px-2.5 py-4' : 'w-64 p-4'
@@ -288,7 +321,7 @@ export function AppShell({
               </button>
 
               {onGlobalSearch ? (
-                <div className="relative w-60 sm:w-80">
+                <div className="relative w-56 sm:w-80">
                   <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     value={searchQuery}
@@ -312,13 +345,13 @@ export function AppShell({
               )}
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               {headerAction}
               {!headerAction && user && canCreateCase && (
                 <Link
                   href="/cases?new=1"
                   onClick={() => pulseStepTransition()}
-                  className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                  className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold sm:px-4"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Tạo hồ sơ mới
@@ -327,6 +360,22 @@ export function AppShell({
 
               {user && (
                 <div className="flex items-center gap-2">
+                  {/* 0. Lối tắt Checklist Công việc & Cảnh báo SLA (Đồng bộ Chuông Vàng) */}
+                  <button
+                    type="button"
+                    onClick={() => setWorkChecklistOpen(true)}
+                    title="Mở nhanh Checklist công việc cần làm & cảnh báo hồ sơ SLA"
+                    aria-label="Mở nhanh Checklist công việc"
+                    className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-emerald-300/90 bg-gradient-to-br from-emerald-50 to-white text-emerald-700 shadow-sm transition hover:scale-105 hover:border-emerald-500"
+                  >
+                    <ClipboardCheck className="h-4 w-4 stroke-[2.3]" />
+                    {workTaskCount > 0 && (
+                      <span className="absolute -right-1 -top-1 flex min-w-[18px] items-center justify-center rounded-full border border-white bg-emerald-600 px-1 py-0.5 font-mono text-[9px] font-black leading-none text-white shadow-sm">
+                        {workTaskCount > 99 ? '99+' : workTaskCount}
+                      </span>
+                    )}
+                  </button>
+
                   {/* 1. Chuông Vàng Thông báo */}
                   <GoldenBellNotifications />
 
@@ -342,10 +391,10 @@ export function AppShell({
                     <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-400" />
                   </button>
 
-                  {/* 3. Icon Logout nổi bật kế bên Icon User */}
+                  {/* 3. Icon Logout nổi bật — Mở Popup xác nhận thoát */}
                   <button
                     type="button"
-                    onClick={() => void handleSignOut()}
+                    onClick={() => setLogoutConfirmOpen(true)}
                     title="Đăng xuất an toàn"
                     aria-label="Đăng xuất an toàn"
                     className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-rose-300/90 bg-gradient-to-br from-rose-500 to-rose-600 text-white shadow-[0_6px_16px_-6px_rgba(225,29,72,0.65)] transition hover:scale-105 hover:brightness-105"
@@ -363,6 +412,61 @@ export function AppShell({
 
       {/* Modal Chỉnh sửa Thông tin Cá nhân & Đổi Mật khẩu */}
       <UserProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
+
+      {/* Popup Checklist Công việc & Cảnh báo SLA khi login / bấm nút lối tắt */}
+      <WorkChecklistModal
+        open={workChecklistOpen}
+        onClose={() => setWorkChecklistOpen(false)}
+        onCountChange={setWorkTaskCount}
+      />
+
+      {/* Popup Xác nhận Đăng xuất hệ thống */}
+      {logoutConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-confirm-title"
+          className="no-print fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
+        >
+          <div className="vnsg-glass-shell w-full max-w-md overflow-hidden rounded-[26px] border border-rose-200/80 bg-white/95 p-6 shadow-[0_28px_60px_-14px_rgba(15,23,42,0.35)]">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+                <AlertTriangle className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 id="logout-confirm-title" className="text-base font-black text-slate-900">
+                  Xác nhận đăng xuất hệ thống?
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  Bạn có chắc chắn muốn thoát khỏi phiên làm việc của tài khoản{' '}
+                  <strong className="text-slate-900">{user?.fullName}</strong> ({user?.tenantName})?
+                  Phiên đăng nhập sẽ được thu hồi an toàn ngay lập tức.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={signingOut}
+                onClick={() => setLogoutConfirmOpen(false)}
+                className="rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+              >
+                Ở lại làm việc
+              </button>
+              <button
+                type="button"
+                disabled={signingOut}
+                onClick={() => void handleConfirmSignOut()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-rose-600 to-rose-700 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:brightness-105 disabled:opacity-60"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                {signingOut ? 'Đang thoát...' : 'Chắc chắn đăng xuất'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -122,7 +122,13 @@ export function GoldenBellNotifications() {
       </button>
 
       {open && (
-        <div className="vnsg-glass-shell absolute right-0 z-50 mt-2.5 w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[24px] border border-[#e3c683]/80 bg-white/95 shadow-[0_24px_56px_-14px_rgba(15,23,42,0.28)]">
+        <>
+          {/* Mobile backdrop ngăn tràn/lệch và đóng nhanh khi chạm ra ngoài */}
+          <div
+            className="fixed inset-0 z-[80] bg-slate-900/20 backdrop-blur-[1px] sm:hidden"
+            onClick={() => setOpen(false)}
+          />
+          <div className="vnsg-glass-shell fixed left-3 right-3 top-[74px] z-[90] w-auto overflow-hidden rounded-[24px] border border-[#e3c683]/85 bg-white/95 shadow-[0_24px_56px_-14px_rgba(15,23,42,0.28)] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[380px]">
           <div className="flex items-center justify-between border-b border-amber-100 bg-gradient-to-r from-[#fff9ea] to-white px-4 py-3">
             <div>
               <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#7a5010]">
@@ -230,6 +236,7 @@ export function GoldenBellNotifications() {
             )}
           </div>
         </div>
+        </>
       )}
     </div>
   );
