@@ -1,7 +1,7 @@
 # ==============================================================================
 # VALUOS-VN AI & Decimal Calculation Worker (Python 3.12 FastAPI)
 # ==============================================================================
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 WORKDIR /build
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     build-essential libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libffi-dev \
@@ -10,7 +10,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 COPY requirements.txt .
 RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 
-FROM python:3.12-slim AS runner
+FROM python:3.15-slim AS runner
 WORKDIR /app
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
