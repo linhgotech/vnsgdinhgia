@@ -1,7 +1,7 @@
 # ==============================================================================
 # VALUOS-VN API (NestJS 11) — Multi-stage Production Dockerfile (Render/Local)
 # ==============================================================================
-FROM node:22-alpine AS base
+FROM node:25-alpine AS base
 RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl libc6-compat \
  && corepack enable && corepack prepare pnpm@10.10.0 --activate
 WORKDIR /app
@@ -25,7 +25,7 @@ RUN DATABASE_URL="postgresql://localhost:5432/build_only?schema=public" \
     pnpm --filter @valuos/api prisma:generate
 RUN pnpm --filter @valuos/api build
 
-FROM node:22-alpine AS runner
+FROM node:25-alpine AS runner
 RUN apk update && apk upgrade --no-cache && apk add --no-cache openssl libc6-compat curl \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
