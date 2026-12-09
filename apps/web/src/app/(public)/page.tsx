@@ -683,58 +683,86 @@ export default function AuthGatewayHomePage() {
           <BrandLogo href="/" size="md" />
         </header>
 
-        {/* Main Split Luxury Auth Grid */}
-        <main className="grid flex-1 grid-cols-1 items-center gap-8 p-6 sm:p-10 lg:grid-cols-12 lg:p-12">
-          {/* Left Column: Clean Prominent Hero Hologram Card (Không lặp Logo, Tagline chuẩn pháp lý) */}
-          <section className="lg:col-span-6">
-            <div className="vnsg-hologram-card rounded-[28px] p-7 sm:p-10">
-              <div className="relative z-10 space-y-6">
-                <div className="inline-flex items-center gap-2 rounded-full border border-[#d9b25f]/80 bg-white/85 px-3.5 py-1.5 text-[11px] font-bold text-[#7a5010] shadow-sm">
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#c7932e]" />
-                  <span>Chuẩn Luật Giá 16/2023/QH15 • NĐ 78/2024 • Hệ Thông tư 30–42/2024/TT-BTC</span>
-                </div>
+        {/* Main Split Luxury Auth Grid with Luminous Trống Đồng Legal Backdrop */}
+        <div className="relative flex flex-1 flex-col overflow-hidden bg-gradient-to-br from-[#fdfbf5]/65 via-[#f6f8fc]/55 to-[#f1f5fb]/65">
+          <div
+            aria-hidden="true"
+            className="vnsg-trong-dong-layer vnsg-trong-dong-backdrop-home pointer-events-none absolute inset-0 z-0 select-none"
+          />
 
-                <div>
-                  <h1 className="text-3xl font-black leading-tight tracking-tight text-slate-900 sm:text-4xl lg:text-[44px]">
-                    Hệ điều hành{' '}
-                    <span className="vnsg-gold-title inline-block">ĐỊNH GIÁ</span>
-                  </h1>
-                  <div className="mt-3">
-                    <span className="vnsg-slogan-badge inline-flex items-center rounded-2xl px-4 py-1.5 text-sm font-black uppercase tracking-[0.18em] sm:text-base">
-                      Tự Động Toàn Trình
-                    </span>
+          <main className="relative z-10 grid flex-1 grid-cols-1 items-center gap-7 p-5 sm:p-8 lg:grid-cols-12 lg:gap-8 lg:p-10">
+            {/* Left Column: Clean Prominent Hero Hologram Card (Framed Title + Refined Balanced Typography) */}
+            <section className="lg:col-span-6">
+              <div className="vnsg-hologram-card rounded-[26px] p-5 sm:p-7">
+                <div className="relative z-10 space-y-4">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-[#d9b25f]/80 bg-white/90 px-3 py-1 text-[10.5px] font-bold text-[#7a5010] shadow-sm sm:text-[11px]">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#c7932e]" />
+                    <span>Chuẩn Luật Giá 16/2023/QH15 • NĐ 78/2024 • Hệ Thông tư 30–42/2024/TT-BTC</span>
                   </div>
-                  <p className="mt-5 flex items-center gap-2 text-sm font-bold leading-relaxed text-slate-800 sm:text-base">
-                    <ShieldCheck className="h-5 w-5 shrink-0 text-[#2f6fed]" />
+
+                  {/* Khung nổi bật cho "Hệ điều hành ĐỊNH GIÁ" & Slogan */}
+                  <div className="vnsg-hero-title-frame rounded-[20px] px-4 py-4 sm:px-5 sm:py-5">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-2.5 top-2.5 h-2 w-2 rounded-tl-sm border-l-2 border-t-2 border-[#c7932e]/80"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-2.5 top-2.5 h-2 w-2 rounded-tr-sm border-r-2 border-t-2 border-[#c7932e]/80"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-2.5 left-2.5 h-2 w-2 rounded-bl-sm border-b-2 border-l-2 border-[#c7932e]/80"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-2.5 right-2.5 h-2 w-2 rounded-br-sm border-b-2 border-r-2 border-[#c7932e]/80"
+                    />
+
+                    <h1 className="flex flex-wrap items-baseline gap-x-2 text-xl font-black leading-snug tracking-tight text-slate-900 sm:text-2xl lg:text-[26px]">
+                      <span>Hệ điều hành</span>
+                      <span className="vnsg-gold-title inline-block text-[22px] tracking-[0.04em] sm:text-[26px] lg:text-[30px]">
+                        ĐỊNH GIÁ
+                      </span>
+                    </h1>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <span className="vnsg-slogan-badge inline-flex items-center rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-[0.16em] sm:text-xs">
+                        Tự Động Toàn Trình
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="flex items-center gap-2 text-xs font-bold leading-relaxed text-slate-700 sm:text-[13px]">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-[#2f6fed]" />
                     <span>Nền tảng thẩm định giá khép kín chuẩn pháp lý Việt Nam</span>
                   </p>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-3 border-t border-white/80 pt-5">
-                  <Link
-                    href="/faq"
-                    onClick={() => pulseStepTransition()}
-                    className="vnsg-glass-pill inline-flex items-center gap-2 rounded-full border border-[#d9b25f]/70 px-5 py-2.5 text-xs font-bold text-[#7a5010] transition hover:bg-white"
-                  >
-                    <HelpCircle className="h-4 w-4 text-[#c7932e]" />
-                    FAQ &amp; Hỏi đáp
-                  </Link>
-                  <Link
-                    href="/verify"
-                    onClick={() => pulseStepTransition()}
-                    className="vnsg-cobalt-btn inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold"
-                  >
-                    <QrCode className="h-4 w-4" />
-                    Tra cứu QR Chứng thư
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-2.5 border-t border-white/80 pt-4">
+                    <Link
+                      href="/faq"
+                      onClick={() => pulseStepTransition()}
+                      className="vnsg-glass-pill inline-flex items-center gap-1.5 rounded-full border border-[#d9b25f]/70 px-4 py-2 text-[11.5px] font-bold text-[#7a5010] transition hover:bg-white"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5 text-[#c7932e]" />
+                      FAQ &amp; Hỏi đáp
+                    </Link>
+                    <Link
+                      href="/verify"
+                      onClick={() => pulseStepTransition()}
+                      className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[11.5px] font-bold"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      Tra cứu QR Chứng thư
+                    </Link>
+                  </div>
                 </div>
               </div>
-            </div>
-          </section>
+            </section>
 
-          {/* Right Column: Auth Frosted Card */}
-          <section className="lg:col-span-6">
-            <div className="vnsg-glass-card mx-auto w-full max-w-[520px] rounded-[26px] p-6 sm:p-8">
+            {/* Right Column: Auth Frosted Card */}
+            <section className="lg:col-span-6">
+              <div className="vnsg-glass-card mx-auto w-full max-w-[520px] rounded-[26px] p-6 sm:p-7">
               {/* Mode Switcher Pills */}
               <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-white/90 bg-slate-100/75 p-1.5 text-xs font-bold">
                 <button
@@ -1452,7 +1480,8 @@ export default function AuthGatewayHomePage() {
               )}
             </div>
           </section>
-        </main>
+          </main>
+        </div>
       </div>
     </div>
   );

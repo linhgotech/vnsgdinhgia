@@ -129,8 +129,12 @@ export function AppShell({
 
   if (requireAuth && (!hydrated || !user)) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-6">
-        <div className="vnsg-glass-card flex flex-col items-center gap-4 rounded-[28px] px-10 py-10 text-center">
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+        <div
+          aria-hidden="true"
+          className="vnsg-trong-dong-layer vnsg-trong-dong-backdrop-workspace pointer-events-none absolute inset-0 z-0 select-none"
+        />
+        <div className="vnsg-glass-card relative z-10 flex flex-col items-center gap-4 rounded-[28px] px-10 py-10 text-center">
           <BrandLogo href="" size="lg" />
           <div className="h-1.5 w-44 overflow-hidden rounded-full bg-slate-200/80">
             <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-[#c7932e] to-[#2f6fed]" />
@@ -406,7 +410,13 @@ export function AppShell({
             </div>
           </header>
 
-          <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-[#fdfbf5]/55 via-[#f6f8fc]/45 to-[#f1f5fb]/55">
+            <div
+              aria-hidden="true"
+              className="vnsg-trong-dong-layer vnsg-trong-dong-backdrop-workspace pointer-events-none absolute inset-0 z-0 select-none"
+            />
+            <main className="relative z-10 flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
+          </div>
         </div>
       </div>
 

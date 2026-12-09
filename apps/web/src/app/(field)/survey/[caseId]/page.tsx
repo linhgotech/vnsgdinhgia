@@ -606,8 +606,12 @@ export default function FieldSurveyPwaPage() {
   const customPhotos = photos.filter((p) => !MANDATORY_SLOTS.some((s) => s.code === p.angleCode));
 
   return (
-    <div className="mx-auto min-h-screen max-w-xl bg-[var(--vnsg-bg-canvas)] pb-14">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[var(--vnsg-border-default)] bg-white/95 px-4 py-3 backdrop-blur">
+    <div className="relative mx-auto min-h-screen max-w-xl overflow-x-hidden bg-gradient-to-br from-[#fdfbf5] via-[#f4f7fc] to-[#edf2f9] pb-14">
+      <div
+        aria-hidden="true"
+        className="vnsg-trong-dong-layer vnsg-trong-dong-backdrop-workspace pointer-events-none fixed inset-0 z-0 select-none"
+      />
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[var(--vnsg-border-default)] bg-white/90 px-4 py-3 backdrop-blur-md">
         <div>
           <p className="font-mono text-[11px] font-bold text-[var(--vnsg-brand-primary)]">
             FIELD SURVEY PWA • {caseId.slice(0, 12)}
@@ -636,7 +640,7 @@ export default function FieldSurveyPwaPage() {
         </div>
       </header>
 
-      <main className="space-y-4 p-4">
+      <main className="relative z-10 space-y-4 p-4">
         <SystemProgressBar
           visible={busyVisible}
           progress={busyPercent}
