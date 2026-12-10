@@ -15,7 +15,7 @@ export class ChecklistsController {
   constructor(private readonly checklistsService: ChecklistsService) {}
 
   @Patch(':itemId')
-  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR')
   public async updateItem(
     @Req() req: VnsgAuthenticatedRequest,
     @Param('itemId') itemId: string,

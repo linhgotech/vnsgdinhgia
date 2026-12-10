@@ -15,6 +15,7 @@ import {
   type GisComparableCandidate,
 } from '@/components/gis/comparable-map';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { IconRefreshButton } from '@/components/ui/icon-refresh-button';
 import { SystemProgressBar } from '@/components/ui/system-progress-bar';
 import {
   DataTablePagination,
@@ -284,6 +285,13 @@ export default function ComparablesGisPage() {
       requireAuth
       title="Kho Dữ liệu Tài sản So sánh & Bản đồ GIS Thực tế (PostGIS)"
       subtitle="Bản đồ thực tế OSM / Vệ tinh Esri / Hành chính CartoDB, tìm địa chỉ Việt Nam và quét bán kính PostGIS theo Thông tư 31/2024/TT-BTC"
+      headerAction={
+        <IconRefreshButton
+          loading={busyVisible}
+          title="Quét lại dữ liệu bản đồ GIS & TSSS trong bán kính"
+          onClick={() => void queryPostGis(lat, lng, radiusMeters, assetClass)}
+        />
+      }
     >
       <div className="space-y-5">
         <SystemProgressBar visible={busyVisible} progress={busyPercent} label={busyLabel} />

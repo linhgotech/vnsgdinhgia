@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import {
   CreateValuationCaseSchema,
   QaDecisionSchema,
@@ -37,6 +37,30 @@ export class CasesController {
     const user = req.vnsgUser!;
     const rows = await this.casesService.listKanbanCases(user.tenantId);
     return buildSuccessEnvelope(rows);
+  }
+
+  @Get('organization-logs')
+  @VnsgRoles('CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR', 'DEPUTY_DIRECTOR')
+  public async listOrganizationLogs(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Query('caseId') caseId?: string,
+    @Query('search') search?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.casesService.listOrganizationCaseLogs(user.tenantId, {
+        caseId,
+        search,
+        fromDate,
+        toDate,
+        page: page ? Number(page) : 1,
+        pageSize: pageSize ? Number(pageSize) : 10,
+      }),
+    );
   }
 
   @Post()

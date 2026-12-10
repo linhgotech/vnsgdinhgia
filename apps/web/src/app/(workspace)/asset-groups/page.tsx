@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Layers,
-  Plus,
+  FolderPlus,
   Lock,
   ShieldCheck,
   Pencil,
@@ -15,8 +15,11 @@ import {
   Crown,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import { GlassDatePicker } from '@/components/ui/glass-date-picker';
+import { IconRefreshButton } from '@/components/ui/icon-refresh-button';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { SystemProgressBar } from '@/components/ui/system-progress-bar';
+import { ActionConfirmModal } from '@/components/ui/action-confirm-modal';
 import {
   DataTablePagination,
   usePaginatedList,
@@ -58,6 +61,8 @@ export default function AssetGroupsPage() {
   const [groups, setGroups] = useState<AssetGroupRow[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
 
   // Form Modal State (Create or Edit)
   const [showModal, setShowModal] = useState(false);
@@ -79,15 +84,24 @@ export default function AssetGroupsPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function loadGroups() {
+    setIsBusy(true);
+    setBusyLabel('Đang đồng bộ danh mục Nhóm Tài sản...');
+    setBusyPercent(45);
     try {
       const rows = await vnsgApiRequest<AssetGroupRow[]>('/asset-groups?includeInactive=true', {
         suppressGlobalProgress: true,
       });
       setGroups(rows);
+      setBusyPercent(100);
     } catch (err) {
       setErrorMsg(
         err instanceof VnsgApiError ? err.message : 'Không thể tải danh mục Nhóm Tài sản.',
       );
+    } finally {
+      window.setTimeout(() => {
+        setIsBusy(false);
+        setBusyPercent(0);
+      }, 240);
     }
   }
 
@@ -104,12 +118,15 @@ export default function AssetGroupsPage() {
       if (g.isSystemCore) return false;
       if (statusFilter === 'ACTIVE' && !g.isActive) return false;
       if (statusFilter === 'INACTIVE' && g.isActive) return false;
+      const dayIso = g.updatedAt.slice(0, 10);
+      if (fromDate && dayIso < fromDate) return false;
+      if (toDate && dayIso > toDate) return false;
       if (q && !`${g.code} ${g.shortCode} ${g.name} ${g.legalRef} ${g.description}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [groups, searchQuery, statusFilter]);
+  }, [groups, searchQuery, statusFilter, fromDate, toDate]);
 
   const customPagination = usePaginatedList(customOrgGroups, 10);
 
@@ -239,19 +256,26 @@ export default function AssetGroupsPage() {
     <AppShell
       requireAuth
       title="Quản lý Danh mục Nhóm Tài sản Thẩm định giá"
-      subtitle="Bảo vệ tuyệt đối 5 Nhóm Tài sản chuẩn Bộ Tài chính (chỉ Root Admin được sửa/xóa) và cho phép Tổ chức bổ sung nhóm đặc thù riêng"
+      subtitle="Quản trị 5 Nhóm Tài sản chuẩn Bộ Tài chính và bổ sung nhóm tài sản đặc thù phục vụ quy trình thẩm định giá"
       onGlobalSearch={setSearchQuery}
       headerAction={
-        canCreateCustom ? (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-extrabold"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Thêm Nhóm Tài sản riêng
-          </button>
-        ) : undefined
+        <div className="flex items-center gap-2">
+          <IconRefreshButton
+            onClick={() => void loadGroups()}
+            loading={isBusy}
+            title="Làm mới danh mục Nhóm Tài sản"
+          />
+          {canCreateCustom && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-extrabold"
+            >
+              <FolderPlus className="h-4 w-4 stroke-[2.3]" />
+              Thêm Nhóm Tài sản
+            </button>
+          )}
+        </div>
       }
     >
       <div className="space-y-6">
@@ -288,19 +312,20 @@ export default function AssetGroupsPage() {
                 5 Nhóm Tài sản Chuẩn Hệ thống (Thông tư 30–42/2024/TT-BTC)
               </h2>
               <p className="text-[11px] text-slate-500">
-                Danh mục lõi toàn hệ thống. Không một tài khoản tổ chức nào được phép sửa hoặc xóa ngoài{' '}
-                <strong className="text-amber-700">Root Admin</strong>.
+                {isRootAdmin
+                  ? 'Danh mục lõi toàn hệ thống theo chuẩn Bộ Tài chính (đang mở quyền quản trị tối cao).'
+                  : 'Danh mục chuẩn Bộ Tài chính được bảo vệ mặc định toàn hệ thống.'}
               </p>
             </div>
             {isRootAdmin ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-900">
                 <Crown className="h-3.5 w-3.5" />
-                Quyền Root Admin: Đã mở khóa sửa/xóa nhóm lõi
+                Quyền Quản trị Lõi: Đã mở khóa sửa/xóa nhóm chuẩn
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-600">
                 <Lock className="h-3.5 w-3.5 text-amber-600" />
-                Được bảo vệ — Chỉ Root Admin được sửa/xóa
+                Danh mục chuẩn Bộ Tài chính (Khóa bảo vệ)
               </span>
             )}
           </div>
@@ -384,16 +409,16 @@ export default function AssetGroupsPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-56">
+              <div className="relative w-48">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm nhóm riêng..."
+                  placeholder="Tìm nhóm tài sản..."
                   className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
                 />
               </div>
-              <div className="w-44">
+              <div className="w-40">
                 <SearchableSelect
                   value={statusFilter}
                   onChange={setStatusFilter}
@@ -403,6 +428,24 @@ export default function AssetGroupsPage() {
                     { value: 'ACTIVE', label: 'Đang hoạt động' },
                     { value: 'INACTIVE', label: 'Đã tạm ẩn' },
                   ]}
+                />
+              </div>
+              <div className="w-36">
+                <GlassDatePicker
+                  value={fromDate}
+                  onChange={setFromDate}
+                  allowClear
+                  placeholder="Từ ngày"
+                  maxDate={toDate || undefined}
+                />
+              </div>
+              <div className="w-36">
+                <GlassDatePicker
+                  value={toDate}
+                  onChange={setToDate}
+                  allowClear
+                  placeholder="Đến ngày"
+                  minDate={fromDate || undefined}
                 />
               </div>
             </div>
@@ -415,7 +458,7 @@ export default function AssetGroupsPage() {
                 Tổ chức chưa tạo thêm Nhóm Tài sản riêng nào.
               </p>
               <p className="mt-1 text-[11px] text-slate-500">
-                Bấm &quot;Thêm Nhóm Tài sản riêng&quot; để bổ sung nhóm chuyên biệt phục vụ quy trình thẩm định của tổ chức bạn.
+                Bấm &quot;Thêm Nhóm Tài sản&quot; để bổ sung nhóm chuyên biệt phục vụ quy trình thẩm định của tổ chức bạn.
               </p>
             </div>
           ) : (
@@ -498,7 +541,7 @@ export default function AssetGroupsPage() {
                 <h3 className="text-base font-black text-slate-900">
                   {editingGroup
                     ? `Chỉnh sửa Nhóm Tài sản (${editingGroup.code})`
-                    : 'Thêm Nhóm Tài sản riêng của Tổ chức'}
+                    : 'Thêm Nhóm Tài sản Mới'}
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   Nhóm mới tự động xuất hiện khi Khởi tạo Hồ sơ Stage 1, gắn Mẫu biểu và lọc Bản đồ GIS.
@@ -646,39 +689,29 @@ export default function AssetGroupsPage() {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm">
-          <div className="vnsg-glass-shell w-full max-w-md rounded-[26px] p-6">
-            <h3 className="text-base font-black text-slate-900">Xác nhận xóa Nhóm Tài sản</h3>
-            <p className="mt-2 text-xs text-slate-600">
-              Bạn có chắc chắn muốn xóa nhóm tài sản{' '}
-              <strong className="text-slate-900">{deleteTarget.name}</strong> ({deleteTarget.code})?
-              {deleteTarget.isSystemCore && (
-                <span className="mt-1 block font-bold text-rose-700">
-                  Cảnh báo Root Admin: Đây là 1 trong 5 Nhóm Tài sản chuẩn hệ thống!
-                </span>
-              )}
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className="vnsg-glass-pill rounded-xl px-4 py-2 text-xs font-bold text-slate-700"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDelete()}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700"
-              >
-                Xác nhận xóa
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Delete Confirmation Modal with Reason Textarea */}
+      <ActionConfirmModal
+        open={Boolean(deleteTarget)}
+        config={
+          deleteTarget
+            ? {
+                title: `Xác nhận xóa Nhóm Tài sản ${deleteTarget.code}?`,
+                description: deleteTarget.isSystemCore
+                  ? `Cảnh báo: "${deleteTarget.name}" là 1 trong 5 Nhóm Tài sản chuẩn pháp lý hệ thống!`
+                  : `Bạn có chắc chắn muốn xóa nhóm tài sản "${deleteTarget.name}" (${deleteTarget.code}) khỏi danh mục tổ chức?`,
+                confirmLabel: 'Xác nhận xóa',
+                tone: 'reject',
+                reasonLabel: 'Nguyên do xóa Nhóm Tài sản (nếu có)',
+                requireReason: Boolean(deleteTarget.isSystemCore),
+                minReasonLength: deleteTarget.isSystemCore ? 5 : 0,
+              }
+            : null
+        }
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          await handleConfirmDelete();
+        }}
+      />
     </AppShell>
   );
 }

@@ -16,7 +16,7 @@ export class CertificatesController {
 
   @Get('certificates')
   @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
-  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')
+  @VnsgRoles('CLIENT_BANK', 'CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR')
   public async list(@Req() req: VnsgAuthenticatedRequest) {
     const user = req.vnsgUser!;
     const rows = await this.certificatesService.listTenantCertificates(user.tenantId);
@@ -25,7 +25,7 @@ export class CertificatesController {
 
   @Post('certificates/issue')
   @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
-  @VnsgRoles('LICENSED_APPRAISER', 'DIRECTOR')
+  @VnsgRoles('LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR')
   public async issue(@Req() req: VnsgAuthenticatedRequest, @Body() rawBody: unknown) {
     const parsed = IssueCertificateSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -49,7 +49,7 @@ export class CertificatesController {
 
   @Post('certificates/:id/revoke')
   @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
-  @VnsgRoles('DIRECTOR')
+  @VnsgRoles('DEPUTY_DIRECTOR', 'DIRECTOR')
   public async revoke(
     @Req() req: VnsgAuthenticatedRequest,
     @Param('id') certificateId: string,

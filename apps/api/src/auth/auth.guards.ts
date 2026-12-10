@@ -11,6 +11,7 @@ import jwt from 'jsonwebtoken';
 import type { VnsgUserRole } from '@valuos/shared-types';
 import { getVnsgEnv } from '../config/env';
 import { VnsgDomainException } from '../common/envelope';
+import { recordAuthenticatedTrafficHit } from '../root-admin/traffic-tracker';
 
 export const VNSG_ROLES_KEY = 'vnsg_roles';
 export const VnsgRoles = (...roles: VnsgUserRole[]) => SetMetadata(VNSG_ROLES_KEY, roles);
@@ -56,6 +57,15 @@ export class VnsgJwtAuthGuard implements CanActivate {
         role: decoded.role,
         mfaVerified: Boolean(decoded.mfaVerified),
       };
+      recordAuthenticatedTrafficHit({
+        userId: decoded.userId,
+        tenantId: decoded.tenantId,
+        email: decoded.email,
+        role: decoded.role,
+        path: req.originalUrl?.split('?')[0] ?? req.path ?? '/api/v1',
+        method: req.method ?? 'GET',
+        ip: req.ip ?? req.socket?.remoteAddress,
+      });
       return true;
     } catch {
       throw new VnsgDomainException(

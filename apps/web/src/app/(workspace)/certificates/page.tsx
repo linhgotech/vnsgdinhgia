@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import type { VnsgUserRole } from '@valuos/shared-types';
 import {
   Award,
   ShieldCheck,
@@ -11,22 +10,18 @@ import {
   KeyRound,
   Plus,
   CheckCircle2,
-  Users,
-  UserPlus,
-  Lock,
-  Unlock,
-  Trash2,
-  Eye,
-  EyeOff,
   Search,
-  Crown,
-  Copy,
-  Check,
-  Building2,
+  Ban,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
 import { GlassDatePicker } from '@/components/ui/glass-date-picker';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { IconRefreshButton } from '@/components/ui/icon-refresh-button';
+import { SystemProgressBar } from '@/components/ui/system-progress-bar';
+import {
+  ActionConfirmModal,
+  type ActionConfirmConfig,
+} from '@/components/ui/action-confirm-modal';
 import {
   DataTablePagination,
   usePaginatedList,
@@ -40,6 +35,7 @@ interface CertListItem {
   certificateNumber: string;
   verificationCode: string;
   qrEd25519Signature: string;
+  issuedAt?: string;
   validUntil: string;
   wormRetentionUntil: string;
   concludedValueVnd: string;
@@ -65,87 +61,45 @@ interface ConflictItem {
   identifierHashPreview: string;
   conflictCategory: string;
   legalReason: string;
+  createdAt?: string;
 }
 
-interface ManagedUserItem {
-  id: string;
-  email: string;
-  fullName: string;
-  role: VnsgUserRole;
-  isActive: boolean;
-  mfaEnabled: boolean;
-  lastLoginAt: string | null;
-  createdAt: string;
-  appraiserLicenses?: Array<{
-    id: string;
-    licenseNumber: string;
-    status: string;
-    validTo: string;
-  }>;
+function inDateRange(iso: string | undefined, fromDate: string, toDate: string): boolean {
+  if (!fromDate && !toDate) return true;
+  if (!iso) return false;
+  const day = iso.slice(0, 10);
+  if (fromDate && day < fromDate) return false;
+  if (toDate && day > toDate) return false;
+  return true;
 }
-
-const ALL_RBAC_ROLES: Array<{ value: VnsgUserRole; label: string; badge: string }> = [
-  { value: 'ROOT_ADMIN', label: 'Quản trị Tối cao (ROOT_ADMIN)', badge: 'bg-gradient-to-r from-[#7a5010] to-[#c58e24] text-white' },
-  { value: 'SUPER_ADMIN', label: 'Quản trị Hệ thống (SUPER_ADMIN)', badge: 'bg-slate-900 text-amber-300' },
-  { value: 'DIRECTOR', label: 'Giám đốc Doanh nghiệp TĐG (DIRECTOR)', badge: 'bg-amber-100 text-amber-900' },
-  { value: 'DEPUTY_DIRECTOR', label: 'Phó Giám đốc Doanh nghiệp TĐG (DEPUTY_DIRECTOR)', badge: 'bg-amber-50 text-amber-800' },
-  { value: 'LICENSED_APPRAISER', label: 'Thẩm định viên Thẻ BTC (LICENSED_APPRAISER)', badge: 'bg-blue-100 text-blue-800' },
-  { value: 'QC_MANAGER', label: 'Trưởng phòng QA/QC (QC_MANAGER)', badge: 'bg-violet-100 text-violet-800' },
-  { value: 'APPRAISER_STAFF', label: 'Chuyên viên Thẩm định (APPRAISER_STAFF)', badge: 'bg-sky-100 text-sky-800' },
-  { value: 'CS_ADMIN', label: 'Điều phối & Tiếp nhận CS (CS_ADMIN)', badge: 'bg-emerald-100 text-emerald-800' },
-  { value: 'CLIENT_BANK', label: 'Đối tác Ngân hàng / KH (CLIENT_BANK)', badge: 'bg-slate-100 text-slate-700' },
-];
-
-const OWNER_CREATABLE_ROLES = ALL_RBAC_ROLES.filter((r) =>
-  ['DEPUTY_DIRECTOR', 'LICENSED_APPRAISER', 'QC_MANAGER', 'APPRAISER_STAFF', 'CS_ADMIN', 'CLIENT_BANK'].includes(
-    r.value,
-  ),
-);
 
 export default function CertificatesAndGovernancePage() {
-  const {
-    user,
-    isRootAdmin,
-    isSuperAdmin,
-    canManageGovernance,
-    canManageUsers,
-    canCreateOrgUsers,
-    canDisableUsersOnly,
-    hasRole,
-  } = useRbac();
+  const { user, canManageGovernance, isOrgOwner, hasRole } = useRbac();
   const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
 
-  const [tab, setTab] = useState<'certs' | 'licenses' | 'conflicts' | 'users' | 'mfa'>('certs');
+  const [tab, setTab] = useState<'certs' | 'licenses' | 'conflicts' | 'mfa'>('certs');
   const [certs, setCerts] = useState<CertListItem[]>([]);
   const [licenses, setLicenses] = useState<LicenseItem[]>([]);
   const [conflicts, setConflicts] = useState<ConflictItem[]>([]);
-  const [managedUsers, setManagedUsers] = useState<ManagedUserItem[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Filters per tab
+  // Confirm Modal (Revoke Certificate with mandatory reason textarea)
+  const [revokeTarget, setRevokeTarget] = useState<CertListItem | null>(null);
+  const [revokeConfig, setRevokeConfig] = useState<ActionConfirmConfig | null>(null);
+
+  // Filters per tab (Keyword + Từ ngày – Đến ngày)
   const [certSearch, setCertSearch] = useState('');
   const [certStatusFilter, setCertStatusFilter] = useState('ALL');
-  const [licSearch, setLicSearch] = useState('');
-  const [confSearch, setConfSearch] = useState('');
-  const [userSearch, setUserSearch] = useState('');
-  const [userRoleFilter, setUserRoleFilter] = useState('ALL');
-  const [userStatusFilter, setUserStatusFilter] = useState('ALL');
+  const [certFromDate, setCertFromDate] = useState('');
+  const [certToDate, setCertToDate] = useState('');
 
-  // New User RBAC form (ROOT_ADMIN + DIRECTOR/DEPUTY_DIRECTOR for own org)
-  const [newUserName, setNewUserName] = useState('');
-  const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserRole, setNewUserRole] = useState<VnsgUserRole>('APPRAISER_STAFF');
-  const [newUserPassword, setNewUserPassword] = useState('');
-  const [showNewUserPw, setShowNewUserPw] = useState(false);
-  const [userBusyId, setUserBusyId] = useState<string | null>(null);
-  const [lastCreatedCreds, setLastCreatedCreds] = useState<{
-    fullName: string;
-    email: string;
-    password: string;
-    role: string;
-    tenantCode: string;
-  } | null>(null);
-  const [copiedCreds, setCopiedCreds] = useState(false);
+  const [licSearch, setLicSearch] = useState('');
+  const [licFromDate, setLicFromDate] = useState('');
+  const [licToDate, setLicToDate] = useState('');
+
+  const [confSearch, setConfSearch] = useState('');
 
   // New MOF License form
   const [licNumber, setLicNumber] = useState('');
@@ -165,36 +119,32 @@ export default function CertificatesAndGovernancePage() {
   const [mfaSetup, setMfaSetup] = useState<{ secretBase32: string; otpauthUri: string } | null>(null);
   const [mfaCode, setMfaCode] = useState('');
 
-  const loadAll = useCallback(async () => {
-    const [cRes, lRes, cfRes, uRes] = await Promise.all([
-      vnsgApiRequest<CertListItem[]>('/certificates').catch(() => []),
-      vnsgApiRequest<LicenseItem[]>('/governance/licenses').catch(() => []),
-      vnsgApiRequest<ConflictItem[]>('/governance/conflicts').catch(() => []),
-      canManageUsers
-        ? vnsgApiRequest<ManagedUserItem[]>('/governance/users').catch(() => [])
-        : Promise.resolve([]),
-    ]);
-    setCerts(cRes);
-    setLicenses(lRes);
-    setConflicts(cfRes);
-    setManagedUsers(uRes);
-  }, [canManageUsers]);
+  const loadAll = useCallback(async (showBar = false) => {
+    if (showBar) setRefreshing(true);
+    try {
+      const [cRes, lRes, cfRes] = await Promise.all([
+        vnsgApiRequest<CertListItem[]>('/certificates', { suppressGlobalProgress: true }).catch(() => []),
+        vnsgApiRequest<LicenseItem[]>('/governance/licenses', { suppressGlobalProgress: true }).catch(() => []),
+        vnsgApiRequest<ConflictItem[]>('/governance/conflicts', { suppressGlobalProgress: true }).catch(() => []),
+      ]);
+      setCerts(cRes);
+      setLicenses(lRes);
+      setConflicts(cfRes);
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!user) return;
     void loadAll();
-    if (typeof window !== 'undefined') {
-      const requestedTab = new URLSearchParams(window.location.search).get('tab');
-      if (requestedTab === 'users' && canManageUsers) {
-        setTab('users');
-      }
-    }
-  }, [user, loadAll, canManageUsers]);
+  }, [user, loadAll]);
 
   const filteredCerts = useMemo(() => {
     const q = certSearch.trim().toLowerCase();
     return certs.filter((c) => {
       if (certStatusFilter !== 'ALL' && c.status !== certStatusFilter) return false;
+      if (!inDateRange(c.issuedAt ?? c.validUntil, certFromDate, certToDate)) return false;
       if (
         q &&
         !`${c.certificateNumber} ${c.verificationCode} ${c.valuationCase?.assetName ?? ''} ${c.valuationCase?.clientName ?? ''}`
@@ -205,15 +155,18 @@ export default function CertificatesAndGovernancePage() {
       }
       return true;
     });
-  }, [certs, certSearch, certStatusFilter]);
+  }, [certs, certSearch, certStatusFilter, certFromDate, certToDate]);
 
   const filteredLicenses = useMemo(() => {
     const q = licSearch.trim().toLowerCase();
-    if (!q) return licenses;
-    return licenses.filter((l) =>
-      `${l.licenseNumber} ${l.user?.fullName ?? ''} ${l.status}`.toLowerCase().includes(q),
-    );
-  }, [licenses, licSearch]);
+    return licenses.filter((l) => {
+      if (!inDateRange(l.validTo, licFromDate, licToDate)) return false;
+      if (q && !`${l.licenseNumber} ${l.user?.fullName ?? ''} ${l.status}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [licenses, licSearch, licFromDate, licToDate]);
 
   const filteredConflicts = useMemo(() => {
     const q = confSearch.trim().toLowerCase();
@@ -223,138 +176,47 @@ export default function CertificatesAndGovernancePage() {
     );
   }, [conflicts, confSearch]);
 
-  const filteredUsers = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
-    return managedUsers.filter((u) => {
-      if (userRoleFilter !== 'ALL' && u.role !== userRoleFilter) return false;
-      if (userStatusFilter === 'ACTIVE' && !u.isActive) return false;
-      if (userStatusFilter === 'DISABLED' && u.isActive) return false;
-      if (q && !`${u.fullName} ${u.email} ${u.role}`.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
-  }, [managedUsers, userSearch, userRoleFilter, userStatusFilter]);
-
   const certPagination = usePaginatedList(filteredCerts, 10);
   const licPagination = usePaginatedList(filteredLicenses, 10);
   const confPagination = usePaginatedList(filteredConflicts, 10);
-  const userPagination = usePaginatedList(filteredUsers, 10);
 
-  async function handleCreateUser(e: FormEvent) {
-    e.preventDefault();
+  function openRevokeModal(cert: CertListItem) {
+    setRevokeTarget(cert);
+    setRevokeConfig({
+      title: `Xác nhận Thu hồi Chứng thư ${cert.certificateNumber}?`,
+      description: `Chứng thư số ${cert.certificateNumber} (Mã QR: ${cert.verificationCode}) sẽ chuyển sang trạng thái ĐÃ THU HỒI (REVOKED) trên cổng tra cứu công khai và lưu dấu vĩnh viễn vào Nhật ký Hồ sơ.`,
+      confirmLabel: 'Xác nhận Thu hồi Chứng thư',
+      tone: 'reject',
+      reasonLabel: 'Nguyên do thu hồi Chứng thư (bắt buộc ≥ 15 ký tự)',
+      reasonPlaceholder: 'Nhập rõ cơ sở pháp lý hoặc sai sót cần thu hồi và phát hành lại Chứng thư...',
+      requireReason: true,
+      minReasonLength: 15,
+    });
+  }
+
+  async function handleConfirmRevoke(reason: string) {
+    if (!revokeTarget) return;
     setBanner(null);
-    setLastCreatedCreds(null);
-    setUserBusyId('CREATE');
+    setBusyAction(true);
     try {
-      const cleanedEmail = newUserEmail.trim().toLowerCase();
-      const createdName = newUserName.trim();
-      const createdPassword = newUserPassword;
-      await vnsgApiRequest('/governance/users', {
+      await vnsgApiRequest(`/certificates/${revokeTarget.id}/revoke`, {
         method: 'POST',
-        body: {
-          fullName: createdName,
-          email: cleanedEmail,
-          role: newUserRole,
-          password: createdPassword,
-        },
-      });
-      setLastCreatedCreds({
-        fullName: createdName,
-        email: cleanedEmail,
-        password: createdPassword,
-        role: ALL_RBAC_ROLES.find((r) => r.value === newUserRole)?.label ?? newUserRole,
-        tenantCode: user?.tenantCode ?? '',
-      });
-      setNewUserName('');
-      setNewUserEmail('');
-      setNewUserPassword('');
-      setBanner({
-        type: 'success',
-        text: `Đã tạo tài khoản thành công cho tổ chức ${user?.tenantCode ?? ''}! Hãy gửi Mã tổ chức & thông tin đăng nhập cho nhân sự.`,
-      });
-      await loadAll();
-    } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof VnsgApiError ? err.message : 'Không thể tạo tài khoản người dùng.',
-      });
-    } finally {
-      setUserBusyId(null);
-    }
-  }
-
-  async function handleCopyCreatedCreds() {
-    if (!lastCreatedCreds) return;
-    const text = [
-      `THÔNG TIN ĐĂNG NHẬP HỆ THỐNG ĐỊNH GIÁ TỰ ĐỘNG TOÀN TRÌNH`,
-      `- Tổ chức: ${user?.tenantName ?? ''}`,
-      `- Mã tổ chức: ${lastCreatedCreds.tenantCode}`,
-      `- Họ tên: ${lastCreatedCreds.fullName}`,
-      `- Vai trò phân quyền: ${lastCreatedCreds.role}`,
-      `- Gmail đăng nhập: ${lastCreatedCreds.email}`,
-      `- Mật khẩu khởi tạo: ${lastCreatedCreds.password}`,
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedCreds(true);
-      window.setTimeout(() => setCopiedCreds(false), 1800);
-    } catch {
-      // ignore clipboard errors
-    }
-  }
-
-  async function handleUpdateUser(
-    targetId: string,
-    payload: { role?: VnsgUserRole; isActive?: boolean },
-  ) {
-    setBanner(null);
-    setUserBusyId(targetId);
-    try {
-      await vnsgApiRequest(`/governance/users/${targetId}`, {
-        method: 'PATCH',
-        body: payload,
+        body: { revocationReason: reason },
       });
       setBanner({
         type: 'success',
-        text:
-          payload.isActive === false
-            ? 'Đã vô hiệu hóa tài khoản và thu hồi ngay các phiên đăng nhập cũ.'
-            : 'Đã cập nhật phân quyền / trạng thái tài khoản thành công.',
+        text: `Đã thu hồi Chứng thư ${revokeTarget.certificateNumber} và ghi nhận vào chuỗi kiểm toán SHA-256.`,
       });
-      await loadAll();
+      setRevokeTarget(null);
+      setRevokeConfig(null);
+      await loadAll(true);
     } catch (err) {
       setBanner({
         type: 'error',
-        text: err instanceof VnsgApiError ? err.message : 'Không thể cập nhật tài khoản.',
+        text: err instanceof VnsgApiError ? err.message : 'Không thể thu hồi Chứng thư.',
       });
     } finally {
-      setUserBusyId(null);
-    }
-  }
-
-  async function handleDeleteUser(u: ManagedUserItem) {
-    setBanner(null);
-    setUserBusyId(u.id);
-    try {
-      const res = await vnsgApiRequest<{ deleted: boolean; deactivated: boolean }>(
-        `/governance/users/${u.id}`,
-        { method: 'DELETE' },
-      );
-      setBanner({
-        type: 'success',
-        text: res.deleted
-          ? `Root Admin đã xóa tài khoản ${u.email} khỏi hệ thống.`
-          : `Tài khoản ${u.email} có hồ sơ lưu trữ 10 năm nên đã được vô hiệu hóa vĩnh viễn an toàn.`,
-      });
-      await loadAll();
-    } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof VnsgApiError ? err.message : 'Không thể xóa tài khoản.',
-      });
-    } finally {
-      setUserBusyId(null);
+      setBusyAction(false);
     }
   }
 
@@ -374,7 +236,7 @@ export default function CertificatesAndGovernancePage() {
       });
       setLicNumber('');
       setBanner({ type: 'success', text: 'Đã đăng ký Thẻ Thẩm định viên hành nghề (NĐ 78/2024/NĐ-CP)!' });
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setBanner({ type: 'error', text: err instanceof VnsgApiError ? err.message : 'Lỗi đăng ký thẻ TĐV.' });
     }
@@ -401,7 +263,7 @@ export default function CertificatesAndGovernancePage() {
         type: 'success',
         text: 'Đã mã hóa AES-256-GCM và thêm đối tượng Xung đột lợi ích vào bộ lọc Hard Gate Stage 1!',
       });
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       setBanner({ type: 'error', text: err instanceof VnsgApiError ? err.message : 'Lỗi thêm đối tượng XĐLI.' });
     }
@@ -441,19 +303,28 @@ export default function CertificatesAndGovernancePage() {
   return (
     <AppShell
       requireAuth
-      title="Chứng thư WORM 10 Năm, Pháp chế NĐ 78 & Quản lý Tài khoản"
-      subtitle="Quản trị Chứng thư QR Ed25519 • Thẻ Thẩm định viên Bộ Tài chính • Danh sách Xung đột lợi ích • Quản trị User & MFA"
+      title="Chứng thư WORM 10 Năm & Pháp chế NĐ 78"
+      subtitle="Quản trị Chứng thư QR Ed25519 • Thẻ Thẩm định viên Bộ Tài chính • Danh sách Xung đột lợi ích • Bảo mật MFA"
+      headerAction={
+        <IconRefreshButton
+          loading={refreshing}
+          title="Làm mới danh sách Chứng thư & Pháp chế"
+          onClick={() => void loadAll(true)}
+        />
+      }
     >
       <div className="space-y-5">
+        <SystemProgressBar
+          visible={refreshing}
+          label="Đang đồng bộ danh mục Chứng thư WORM, Thẻ TĐV và Xung đột lợi ích..."
+        />
+
         <div className="vnsg-glass-card flex flex-wrap gap-2 rounded-2xl p-2">
           {[
             { id: 'certs', label: `Chứng thư WORM (${certs.length})`, icon: Award },
             { id: 'licenses', label: `Thẻ TĐV NĐ 78 (${licenses.length})`, icon: ShieldCheck },
             { id: 'conflicts', label: `Xung đột Lợi ích (${conflicts.length})`, icon: ShieldAlert },
-            ...(canManageUsers
-              ? [{ id: 'users', label: `Quản lý User (${managedUsers.length})`, icon: Users }]
-              : []),
-            { id: 'mfa', label: 'MFA TOTP & Quyền', icon: KeyRound },
+            { id: 'mfa', label: 'Bảo mật MFA & Phân quyền', icon: KeyRound },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -490,8 +361,8 @@ export default function CertificatesAndGovernancePage() {
         {/* TAB 1: CERTIFICATES */}
         {tab === 'certs' && (
           <div className="vnsg-glass-card space-y-3 rounded-[24px] p-5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative min-w-[200px] flex-1">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="relative lg:col-span-2">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   value={certSearch}
@@ -500,19 +371,29 @@ export default function CertificatesAndGovernancePage() {
                   className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
                 />
               </div>
-              <div className="w-44">
-                <SearchableSelect
-                  value={certStatusFilter}
-                  onChange={setCertStatusFilter}
-                  searchPlaceholder="Trạng thái..."
-                  options={[
-                    { value: 'ALL', label: 'Mọi trạng thái' },
-                    { value: 'ISSUED', label: 'Đã phát hành (ISSUED)' },
-                    { value: 'EXPIRED', label: 'Hết hiệu lực' },
-                    { value: 'REVOKED', label: 'Đã thu hồi' },
-                  ]}
-                />
-              </div>
+              <SearchableSelect
+                value={certStatusFilter}
+                onChange={setCertStatusFilter}
+                searchPlaceholder="Trạng thái..."
+                options={[
+                  { value: 'ALL', label: 'Mọi trạng thái' },
+                  { value: 'ISSUED', label: 'Đã phát hành (ISSUED)' },
+                  { value: 'EXPIRED', label: 'Hết hiệu lực' },
+                  { value: 'REVOKED', label: 'Đã thu hồi' },
+                ]}
+              />
+              <GlassDatePicker
+                value={certFromDate}
+                onChange={setCertFromDate}
+                placeholder="Từ ngày"
+                ariaLabel="Lọc chứng thư từ ngày"
+              />
+              <GlassDatePicker
+                value={certToDate}
+                onChange={setCertToDate}
+                placeholder="Đến ngày"
+                ariaLabel="Lọc chứng thư đến ngày"
+              />
             </div>
 
             {certPagination.pageItems.length === 0 ? (
@@ -527,9 +408,22 @@ export default function CertificatesAndGovernancePage() {
                   className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/90 bg-white/80 p-4 text-xs"
                 >
                   <div>
-                    <p className="font-mono text-sm font-black text-[#2f6fed]">
-                      {c.certificateNumber} • {c.status}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-mono text-sm font-black text-[#2f6fed]">
+                        {c.certificateNumber}
+                      </p>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          c.status === 'ISSUED'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : c.status === 'REVOKED'
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {c.status}
+                      </span>
+                    </div>
                     <p className="mt-0.5 font-bold text-slate-900">
                       {c.valuationCase?.assetName ?? c.verificationCode}
                     </p>
@@ -539,13 +433,25 @@ export default function CertificatesAndGovernancePage() {
                       WORM đến: {c.wormRetentionUntil.slice(0, 10)}
                     </p>
                   </div>
-                  <Link
-                    href={`/verify/${encodeURIComponent(c.verificationCode)}?sig=${encodeURIComponent(c.qrEd25519Signature)}`}
-                    className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
-                  >
-                    <QrCode className="h-4 w-4" />
-                    Xác thực QR
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isOrgOwner && c.status === 'ISSUED' && (
+                      <button
+                        type="button"
+                        onClick={() => openRevokeModal(c)}
+                        className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        Thu hồi
+                      </button>
+                    )}
+                    <Link
+                      href={`/verify/${encodeURIComponent(c.verificationCode)}?sig=${encodeURIComponent(c.qrEd25519Signature)}`}
+                      className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                    >
+                      <QrCode className="h-4 w-4" />
+                      Xác thực QR
+                    </Link>
+                  </div>
                 </div>
               ))
             )}
@@ -563,7 +469,7 @@ export default function CertificatesAndGovernancePage() {
         {/* TAB 2: MOF APPRAISER LICENSES (NĐ 78/2024) */}
         {tab === 'licenses' && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {hasRole('LICENSED_APPRAISER', 'DIRECTOR') && (
+            {hasRole('LICENSED_APPRAISER', 'DEPUTY_DIRECTOR', 'DIRECTOR') && (
               <form
                 onSubmit={(e) => void handleCreateLicense(e)}
                 className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-5"
@@ -574,12 +480,23 @@ export default function CertificatesAndGovernancePage() {
                 </h2>
                 <div>
                   <label className="text-xs font-bold text-slate-700">Số thẻ Thẩm định viên *</label>
-                  <input required value={licNumber} onChange={(e) => setLicNumber(e.target.value)} placeholder="VD: XIII18.1234" className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                  <input
+                    required
+                    value={licNumber}
+                    onChange={(e) => setLicNumber(e.target.value)}
+                    placeholder="VD: XIII18.1234"
+                    className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs"
+                  />
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="text-xs font-bold text-slate-700">Năm ĐK Bộ TC</label>
-                    <input type="number" value={licYear} onChange={(e) => setLicYear(e.target.value)} className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs" />
+                    <input
+                      type="number"
+                      value={licYear}
+                      onChange={(e) => setLicYear(e.target.value)}
+                      className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 font-mono text-xs"
+                    />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-bold text-slate-700">Ngày cấp</label>
@@ -618,12 +535,28 @@ export default function CertificatesAndGovernancePage() {
 
             <div className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-extrabold text-slate-900">Danh sách Thẻ TĐV của Doanh nghiệp</h2>
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Danh sách Thẻ TĐV của Doanh nghiệp
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <input
                   value={licSearch}
                   onChange={(e) => setLicSearch(e.target.value)}
                   placeholder="Tìm số thẻ, tên TĐV..."
-                  className="vnsg-glass-input w-56 rounded-xl px-3 py-1.5 text-xs"
+                  className="vnsg-glass-input rounded-xl px-3 py-2 text-xs"
+                />
+                <GlassDatePicker
+                  value={licFromDate}
+                  onChange={setLicFromDate}
+                  placeholder="Hạn từ ngày"
+                  ariaLabel="Lọc hạn thẻ từ ngày"
+                />
+                <GlassDatePicker
+                  value={licToDate}
+                  onChange={setLicToDate}
+                  placeholder="Hạn đến ngày"
+                  ariaLabel="Lọc hạn thẻ đến ngày"
                 />
               </div>
               {licPagination.pageItems.length === 0 ? (
@@ -633,7 +566,9 @@ export default function CertificatesAndGovernancePage() {
                   <div key={l.id} className="flex items-center justify-between rounded-2xl bg-white/80 p-3.5 text-xs">
                     <div>
                       <p className="font-mono font-extrabold text-[#2f6fed]">{l.licenseNumber}</p>
-                      <p className="text-slate-700">{l.user?.fullName} • Năm ĐK: {l.mofRegistrationYear}</p>
+                      <p className="text-slate-700">
+                        {l.user?.fullName} • Năm ĐK: {l.mofRegistrationYear}
+                      </p>
                       <p className="text-[11px] text-slate-500">
                         Hiệu lực: {l.validFrom.slice(0, 10)} ➔ {l.validTo.slice(0, 10)}
                       </p>
@@ -666,7 +601,13 @@ export default function CertificatesAndGovernancePage() {
                 <h2 className="text-sm font-extrabold text-slate-900">
                   Thêm Đối tượng Xung đột Lợi ích (Luật Giá 16/2023)
                 </h2>
-                <input required value={confName} onChange={(e) => setConfName(e.target.value)} placeholder="Tên cá nhân / tổ chức liên quan *" className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs" />
+                <input
+                  required
+                  value={confName}
+                  onChange={(e) => setConfName(e.target.value)}
+                  placeholder="Tên cá nhân / tổ chức liên quan *"
+                  className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs"
+                />
                 <div className="grid grid-cols-3 gap-2">
                   <SearchableSelect
                     value={confIdType}
@@ -678,10 +619,31 @@ export default function CertificatesAndGovernancePage() {
                       { value: 'PASSPORT', label: 'Hộ chiếu' },
                     ]}
                   />
-                  <input required minLength={6} value={confIdValue} onChange={(e) => setConfIdValue(e.target.value)} placeholder="Số MST / CCCD *" className="vnsg-glass-input col-span-2 rounded-xl px-3 py-2 font-mono text-xs" />
+                  <input
+                    required
+                    minLength={6}
+                    value={confIdValue}
+                    onChange={(e) => setConfIdValue(e.target.value)}
+                    placeholder="Số MST / CCCD *"
+                    className="vnsg-glass-input col-span-2 rounded-xl px-3 py-2 font-mono text-xs"
+                  />
                 </div>
-                <input required value={confCategory} onChange={(e) => setConfCategory(e.target.value)} placeholder="Nhóm quan hệ (VD: SHAREHOLDER_RELATED)" className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs" />
-                <textarea required minLength={10} rows={2} value={confReason} onChange={(e) => setConfReason(e.target.value)} placeholder="Lý do pháp lý chặn xung đột lợi ích (≥ 10 ký tự) *" className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs" />
+                <input
+                  required
+                  value={confCategory}
+                  onChange={(e) => setConfCategory(e.target.value)}
+                  placeholder="Nhóm quan hệ (VD: SHAREHOLDER_RELATED)"
+                  className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs"
+                />
+                <textarea
+                  required
+                  minLength={10}
+                  rows={2}
+                  value={confReason}
+                  onChange={(e) => setConfReason(e.target.value)}
+                  placeholder="Lý do pháp lý chặn xung đột lợi ích (≥ 10 ký tự) *"
+                  className="vnsg-glass-input w-full rounded-xl px-3 py-2 text-xs"
+                />
                 <button type="submit" className="vnsg-cobalt-btn w-full rounded-full py-2.5 text-xs font-bold">
                   Mã hóa &amp; Thêm vào Bộ lọc Hard Gate
                 </button>
@@ -701,7 +663,9 @@ export default function CertificatesAndGovernancePage() {
                 />
               </div>
               {confPagination.pageItems.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">Chưa có đối tượng nào trong danh sách chặn.</p>
+                <p className="py-6 text-center text-xs text-slate-500">
+                  Chưa có đối tượng nào trong danh sách chặn.
+                </p>
               ) : (
                 confPagination.pageItems.map((cf) => (
                   <div key={cf.id} className="rounded-2xl bg-white/80 p-3.5 text-xs">
@@ -726,323 +690,7 @@ export default function CertificatesAndGovernancePage() {
           </div>
         )}
 
-        {/* TAB 4: USER MANAGEMENT (ROOT_ADMIN = FULL CRUD; ORG OWNERS = CREATE STAFF & DISABLE; SUPER_ADMIN = DISABLE ONLY) */}
-        {tab === 'users' && canManageUsers && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {canCreateOrgUsers ? (
-              <form
-                onSubmit={(e) => void handleCreateUser(e)}
-                className="vnsg-glass-card space-y-3 rounded-[24px] p-5 lg:col-span-5"
-              >
-                <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                  {isRootAdmin ? (
-                    <Crown className="h-4 w-4 text-[#c58e24]" />
-                  ) : (
-                    <UserPlus className="h-4 w-4 text-[#2f6fed]" />
-                  )}
-                  {isRootAdmin
-                    ? 'Cấp Tài khoản Mới (Đặc quyền Root Admin)'
-                    : 'Tạo Tài khoản Nhân sự thuộc Tổ chức'}
-                </h2>
-                <div className="flex items-center justify-between rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px]">
-                  <span className="flex items-center gap-1.5 font-semibold text-amber-900">
-                    <Building2 className="h-3.5 w-3.5 text-[#c58e24]" />
-                    Mã tổ chức cấp cho nhân viên:
-                  </span>
-                  <span className="font-mono font-black text-[#2f6fed]">{user?.tenantCode}</span>
-                </div>
-
-                {lastCreatedCreds && (
-                  <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-emerald-800">
-                        Thông tin bàn giao cho nhân sự:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyCreatedCreds()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-800"
-                      >
-                        {copiedCreds ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        {copiedCreds ? 'Đã chép' : 'Sao chép'}
-                      </button>
-                    </div>
-                    <div className="rounded-xl bg-white/90 p-2 font-mono text-[11px] text-slate-800">
-                      <div>
-                        Mã tổ chức: <strong className="text-[#2f6fed]">{lastCreatedCreds.tenantCode}</strong>
-                      </div>
-                      <div>Gmail: <strong>{lastCreatedCreds.email}</strong></div>
-                      <div>Mật khẩu: <strong>{lastCreatedCreds.password}</strong></div>
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700">Họ và tên *</label>
-                  <input
-                    required
-                    minLength={2}
-                    value={newUserName}
-                    onChange={(e) => setNewUserName(e.target.value)}
-                    placeholder="Nguyễn Minh Khôi"
-                    className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700">Địa chỉ Gmail (@gmail.com) *</label>
-                  <input
-                    type="email"
-                    required
-                    value={newUserEmail}
-                    onChange={(e) => setNewUserEmail(e.target.value)}
-                    placeholder="nhansu.dinhgia@gmail.com"
-                    className="vnsg-glass-input mt-1 w-full rounded-xl px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Vai trò phân quyền *</label>
-                  <SearchableSelect
-                    value={newUserRole}
-                    onChange={(val) => setNewUserRole(val as VnsgUserRole)}
-                    searchPlaceholder="Tìm nhanh vai trò..."
-                    options={(isRootAdmin ? ALL_RBAC_ROLES : OWNER_CREATABLE_ROLES).map((r) => ({
-                      value: r.value,
-                      label: r.label,
-                    }))}
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700">
-                    Mật khẩu khởi tạo (≥ 8 ký tự, Hoa/Thường/Số) *
-                  </label>
-                  <div className="relative mt-1">
-                    <input
-                      type={showNewUserPw ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      value={newUserPassword}
-                      onChange={(e) => setNewUserPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu mạnh..."
-                      className="vnsg-glass-input w-full rounded-xl py-2 pl-3 pr-9 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowNewUserPw((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                      aria-label="Hiện hoặc ẩn mật khẩu khởi tạo"
-                    >
-                      {showNewUserPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  disabled={userBusyId === 'CREATE'}
-                  className="vnsg-cobalt-btn flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-bold disabled:opacity-60"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  {userBusyId === 'CREATE' ? 'Đang khởi tạo...' : 'Tạo tài khoản & Cấp quyền ngay'}
-                </button>
-              </form>
-            ) : (
-              <div className="vnsg-glass-card flex flex-col justify-center space-y-3 rounded-[24px] border border-amber-200 bg-amber-50/70 p-6 text-xs lg:col-span-4">
-                <ShieldAlert className="h-6 w-6 text-amber-700" />
-                <h2 className="text-sm font-extrabold text-amber-950">
-                  Phạm vi Quyền Giám sát ({user?.role})
-                </h2>
-                <p className="leading-relaxed text-amber-900">
-                  Tài khoản <strong>SUPER_ADMIN</strong> có quyền xem toàn bộ các tổ chức, thành
-                  viên và hồ sơ trên toàn hệ thống và <strong>vô hiệu hóa</strong> khi cần thiết
-                  (không có quyền tạo mới, kích hoạt lại hoặc xóa).
-                </p>
-                {isSuperAdmin && (
-                  <Link
-                    href="/organizations"
-                    className="vnsg-cobalt-btn inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
-                  >
-                    <Building2 className="h-3.5 w-3.5" />
-                    Mở Quản trị Toàn Tổ chức ➔
-                  </Link>
-                )}
-              </div>
-            )}
-
-            <div
-              className={`vnsg-glass-card space-y-3 rounded-[24px] p-5 ${
-                canCreateOrgUsers ? 'lg:col-span-7' : 'lg:col-span-8'
-              }`}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[180px] flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Tìm họ tên, Gmail, vai trò..."
-                    className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
-                  />
-                </div>
-                <div className="w-44">
-                  <SearchableSelect
-                    value={userRoleFilter}
-                    onChange={setUserRoleFilter}
-                    searchPlaceholder="Tìm nhanh vai trò..."
-                    options={[
-                      { value: 'ALL', label: 'Tất cả vai trò' },
-                      ...ALL_RBAC_ROLES.map((r) => ({ value: r.value, label: r.value })),
-                    ]}
-                  />
-                </div>
-                <div className="w-36">
-                  <SearchableSelect
-                    value={userStatusFilter}
-                    onChange={setUserStatusFilter}
-                    searchPlaceholder="Trạng thái..."
-                    options={[
-                      { value: 'ALL', label: 'Mọi trạng thái' },
-                      { value: 'ACTIVE', label: 'Hoạt động' },
-                      { value: 'DISABLED', label: 'Vô hiệu hóa' },
-                    ]}
-                  />
-                </div>
-              </div>
-
-              {userPagination.pageItems.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">
-                  Không tìm thấy tài khoản nào phù hợp bộ lọc.
-                </p>
-              ) : (
-                <div className="space-y-2.5">
-                  {userPagination.pageItems.map((u) => {
-                    const roleMeta =
-                      ALL_RBAC_ROLES.find((r) => r.value === u.role) ?? ALL_RBAC_ROLES[5];
-                    const isSelf = u.id === user?.id;
-                    const isTargetRoot = u.role === 'ROOT_ADMIN';
-                    const isBusy = userBusyId === u.id;
-                    return (
-                      <div
-                        key={u.id}
-                        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5 text-xs ${
-                          u.isActive
-                            ? 'border-white/90 bg-white/80'
-                            : 'border-rose-200/80 bg-rose-50/60 opacity-85'
-                        }`}
-                      >
-                        <div className="min-w-[200px] flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-bold text-slate-900">{u.fullName}</p>
-                            {isSelf && (
-                              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-[#2f6fed]">
-                                Đang đăng nhập
-                              </span>
-                            )}
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                u.isActive
-                                  ? 'bg-emerald-100 text-emerald-700'
-                                  : 'bg-rose-100 text-rose-700'
-                              }`}
-                            >
-                              {u.isActive ? 'Hoạt động' : 'Vô hiệu hóa'}
-                            </span>
-                            {u.mfaEnabled && (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                MFA 2FA
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 font-mono text-[11px] text-slate-600">{u.email}</p>
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
-                            <span className={`rounded-full px-2 py-0.5 font-bold ${roleMeta.badge}`}>
-                              {u.role}
-                            </span>
-                            {u.appraiserLicenses && u.appraiserLicenses.length > 0 && (
-                              <span className="font-mono font-bold text-[#8c672b]">
-                                Thẻ BTC: {u.appraiserLicenses[0].licenseNumber}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {isRootAdmin && (
-                            <div className="w-40">
-                              <SearchableSelect
-                                ariaLabel={`Vai trò của ${u.fullName}`}
-                                disabled={isSelf || isBusy}
-                                value={u.role}
-                                onChange={(val) =>
-                                  void handleUpdateUser(u.id, { role: val as VnsgUserRole })
-                                }
-                                searchPlaceholder="Đổi vai trò..."
-                                options={ALL_RBAC_ROLES.map((r) => ({
-                                  value: r.value,
-                                  label: r.value,
-                                }))}
-                              />
-                            </div>
-                          )}
-
-                          {/* Root Admin: Vô hiệu hóa / Mở lại; Quản trị viên khác: CHỈ Vô hiệu hóa */}
-                          {isRootAdmin ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isSelf || isBusy}
-                                onClick={() =>
-                                  void handleUpdateUser(u.id, { isActive: !u.isActive })
-                                }
-                                className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-bold transition disabled:opacity-40 ${
-                                  u.isActive
-                                    ? 'border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                }`}
-                              >
-                                {u.isActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                                {u.isActive ? 'Vô hiệu hóa' : 'Kích hoạt'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isSelf || isBusy}
-                                onClick={() => void handleDeleteUser(u)}
-                                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-40"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                                Xóa
-                              </button>
-                            </>
-                          ) : (
-                            canDisableUsersOnly && (
-                              <button
-                                type="button"
-                                disabled={isSelf || isTargetRoot || !u.isActive || isBusy}
-                                onClick={() => void handleUpdateUser(u.id, { isActive: false })}
-                                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                <Lock className="h-3.5 w-3.5" />
-                                {u.isActive ? 'Vô hiệu hóa' : 'Đã vô hiệu hóa'}
-                              </button>
-                            )
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <DataTablePagination
-                totalItems={userPagination.totalItems}
-                page={userPagination.page}
-                pageSize={userPagination.pageSize}
-                onPageChange={userPagination.setPage}
-                onPageSizeChange={userPagination.setPageSize}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* TAB 5: MFA TOTP & PERMISSIONS */}
+        {/* TAB 4: MFA TOTP & PERMISSIONS (ORG SCOPED — ZERO ADMIN/ROOT TEXT) */}
         {tab === 'mfa' && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <div className="vnsg-glass-card space-y-4 rounded-[24px] p-6">
@@ -1063,7 +711,10 @@ export default function CertificatesAndGovernancePage() {
                   Khởi tạo bí mật MFA TOTP mới
                 </button>
               ) : (
-                <form onSubmit={(e) => void handleEnableMfa(e)} className="space-y-3 rounded-2xl bg-white/80 p-4 text-xs">
+                <form
+                  onSubmit={(e) => void handleEnableMfa(e)}
+                  className="space-y-3 rounded-2xl bg-white/80 p-4 text-xs"
+                >
                   <p className="font-bold text-[#1d4ed8]">
                     Nhập khóa Base32 sau vào ứng dụng Google Authenticator / Microsoft Authenticator:
                   </p>
@@ -1087,17 +738,16 @@ export default function CertificatesAndGovernancePage() {
 
             <div className="vnsg-glass-card rounded-[24px] p-6">
               <h2 className="text-sm font-extrabold text-slate-900">
-                Ma trận Phân quyền của tài khoản hiện tại
+                Ma trận Phân quyền Nghiệp vụ của tài khoản hiện tại
               </h2>
               <p className="mt-1 text-xs font-bold text-[#8c672b]">
                 {user?.permissions?.roleLabelVi} ({user?.role})
               </p>
               <ul className="mt-4 space-y-2 text-xs">
                 {[
-                  { label: 'Quản trị Root (Thêm/Sửa/Xóa Phân hệ & Audit Log)', ok: isRootAdmin },
                   { label: 'Khởi tạo Hồ sơ & Quét XĐLI Stage 1', ok: user?.permissions?.canCreateCase },
                   { label: 'Duyệt / Từ chối Checklist Stage 2', ok: user?.permissions?.canVerifyChecklist },
-                  { label: 'Miễn trừ tài liệu có điều kiện (Giám đốc)', ok: user?.permissions?.canWaiveChecklist },
+                  { label: 'Miễn trừ tài liệu có điều kiện (Ban Giám đốc)', ok: user?.permissions?.canWaiveChecklist },
                   { label: 'Khảo sát Hiện trường Offline PWA Stage 3', ok: user?.permissions?.canSubmitFieldSurvey },
                   { label: 'Quản lý Tài sản so sánh & GIS TT 31', ok: user?.permissions?.canManageComparables },
                   { label: 'Lập & Chốt Bảng tính No-Excel Decimal', ok: user?.permissions?.canEvaluateCalculation },
@@ -1121,6 +771,17 @@ export default function CertificatesAndGovernancePage() {
           </div>
         )}
       </div>
+
+      <ActionConfirmModal
+        open={Boolean(revokeTarget && revokeConfig)}
+        config={revokeConfig}
+        busy={busyAction}
+        onCancel={() => {
+          setRevokeTarget(null);
+          setRevokeConfig(null);
+        }}
+        onConfirm={handleConfirmRevoke}
+      />
     </AppShell>
   );
 }

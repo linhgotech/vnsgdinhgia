@@ -168,6 +168,8 @@ export class CasesService {
         assetName: c.assetName,
         clientName: c.clientName,
         currentStage: c.currentStage,
+        valuationDate: c.valuationDate.toISOString(),
+        createdAt: c.createdAt.toISOString(),
         slaDeadlineAt: c.slaDeadlineAt,
         slaState: this.computeSlaState(c.slaDeadlineAt, c.currentStage),
         assignedAppraiser: c.assignedAppraiser,
@@ -587,7 +589,7 @@ export class CasesService {
       });
       await this.notifications?.dispatch({
         tenantId,
-        targetRoles: ['APPRAISER_STAFF', 'CS_ADMIN', 'ROOT_ADMIN'],
+        targetRoles: ['APPRAISER_STAFF', 'CS_ADMIN', 'DIRECTOR'],
         targetUserIds: valuationCase.assignedAppraiserId ? [valuationCase.assignedAppraiserId] : undefined,
         excludeUserId: actorUserId,
         actorUserId,
@@ -627,7 +629,7 @@ export class CasesService {
 
     await this.notifications?.dispatch({
       tenantId,
-      targetRoles: ['LICENSED_APPRAISER', 'DIRECTOR', 'ROOT_ADMIN'],
+      targetRoles: ['LICENSED_APPRAISER', 'DIRECTOR', 'DEPUTY_DIRECTOR'],
       excludeUserId: actorUserId,
       actorUserId,
       caseId,
@@ -642,26 +644,53 @@ export class CasesService {
   }
 
   public async getCaseAuditChain(tenantId: string, caseId: string) {
-    const rows = await this.prisma.vnsgAuditHashChain.findMany({
-      where: {
-        tenantId,
-        OR: [{ entityId: caseId }, { payloadJson: { path: ['caseId'], equals: caseId } }],
-      },
-      orderBy: { sequenceNo: 'asc' },
-    });
+    const [rows, users] = await Promise.all([
+      this.prisma.vnsgAuditHashChain.findMany({
+        where: {
+          tenantId,
+          OR: [{ entityId: caseId }, { payloadJson: { path: ['caseId'], equals: caseId } }],
+        },
+        orderBy: { sequenceNo: 'desc' },
+      }),
+      this.prisma.vnsgUser.findMany({
+        where: { tenantId },
+        select: { id: true, fullName: true, email: true, role: true },
+      }),
+    ]);
 
-    const mapped = rows.map((r) => ({
-      tenantId: r.tenantId,
-      sequenceNo: Number(r.sequenceNo),
-      entityType: r.entityType,
-      entityId: r.entityId,
-      action: r.action,
-      actorUserId: r.actorUserId,
-      payload: (r.payloadJson ?? {}) as Record<string, unknown>,
-      createdAtIso: r.createdAt.toISOString(),
-      prevHash: r.prevHash,
-      recordHash: r.recordHash,
-    }));
+    const userMap = new Map(users.map((u) => [u.id, u]));
+
+    const mapped = rows
+      .map((r) => {
+        const actor = r.actorUserId ? userMap.get(r.actorUserId) : null;
+        const payload = (r.payloadJson ?? {}) as Record<string, unknown>;
+        const reason =
+          (typeof payload.reason === 'string' && payload.reason) ||
+          (typeof payload.comments === 'string' && payload.comments) ||
+          (typeof payload.notes === 'string' && payload.notes) ||
+          (typeof payload.verificationNote === 'string' && payload.verificationNote) ||
+          (typeof payload.rejectionReason === 'string' && payload.rejectionReason) ||
+          (typeof payload.waiverReason === 'string' && payload.waiverReason) ||
+          (typeof payload.overrideJustification === 'string' && payload.overrideJustification) ||
+          (typeof payload.revocationReason === 'string' && payload.revocationReason) ||
+          null;
+        return {
+          tenantId: r.tenantId,
+          sequenceNo: Number(r.sequenceNo),
+          entityType: r.entityType,
+          entityId: r.entityId,
+          action: r.action,
+          actorUserId: r.actorUserId,
+          actorName: actor?.fullName ?? 'Hệ thống tự động',
+          actorRole: actor?.role ?? 'SYSTEM',
+          reason,
+          payload,
+          createdAtIso: r.createdAt.toISOString(),
+          prevHash: r.prevHash,
+          recordHash: r.recordHash,
+        };
+      })
+      .filter((item) => item.actorRole !== 'ROOT_ADMIN' && item.actorRole !== 'SUPER_ADMIN');
 
     return {
       caseId,
@@ -759,6 +788,144 @@ export class CasesService {
             pdfSha256: latestCert.pdfSha256,
           }
         : null,
+    };
+  }
+
+  /**
+   * Nhật ký kiểm toán từng bộ hồ sơ riêng biệt của Tổ chức (Req 2e) — cô lập tuyệt đối theo tenantId
+   * và không hiển thị tài khoản quản trị hệ thống cấp cao.
+   */
+  public async listOrganizationCaseLogs(
+    tenantId: string,
+    query: {
+      caseId?: string;
+      search?: string;
+      fromDate?: string;
+      toDate?: string;
+      page?: number;
+      pageSize?: number;
+    },
+  ) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const pageSize = [5, 10, 20, 50].includes(Number(query.pageSize)) ? Number(query.pageSize) : 10;
+    const fromBound =
+      query.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(query.fromDate)
+        ? new Date(`${query.fromDate}T00:00:00.000Z`)
+        : undefined;
+    const toBound =
+      query.toDate && /^\d{4}-\d{2}-\d{2}$/.test(query.toDate)
+        ? new Date(`${query.toDate}T23:59:59.999Z`)
+        : undefined;
+
+    const [cases, users, rawLogs] = await Promise.all([
+      this.prisma.vnsgValuationCase.findMany({
+        where: { tenantId },
+        select: { id: true, caseCode: true, assetName: true, assetClass: true, currentStage: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.vnsgUser.findMany({
+        where: { tenantId },
+        select: { id: true, fullName: true, email: true, role: true },
+      }),
+      this.prisma.vnsgAuditHashChain.findMany({
+        where: {
+          tenantId,
+          entityType: {
+            in: [
+              'VALUATION_CASE',
+              'CHECKLIST_ITEM',
+              'FIELD_INSPECTION',
+              'COMPARABLE_ASSET',
+              'CALCULATION_SHEET',
+              'APPROVAL_LOG',
+              'QA_APPROVAL',
+              'CERTIFICATE',
+            ],
+          },
+          ...(fromBound || toBound
+            ? {
+                createdAt: {
+                  ...(fromBound ? { gte: fromBound } : {}),
+                  ...(toBound ? { lte: toBound } : {}),
+                },
+              }
+            : {}),
+        },
+        orderBy: [{ createdAt: 'desc' }, { sequenceNo: 'desc' }],
+        take: 500,
+      }),
+    ]);
+
+    const caseMap = new Map(cases.map((c) => [c.id, c]));
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const searchLower = (query.search ?? '').trim().toLowerCase();
+    const filterCaseId = query.caseId && query.caseId !== 'ALL' ? query.caseId : undefined;
+
+    const mapped = rawLogs
+      .map((r) => {
+        const payload = (r.payloadJson ?? {}) as Record<string, unknown>;
+        const resolvedCaseId =
+          r.entityType === 'VALUATION_CASE'
+            ? r.entityId
+            : typeof payload.caseId === 'string'
+              ? payload.caseId
+              : null;
+        const linkedCase = resolvedCaseId ? caseMap.get(resolvedCaseId) : null;
+        const actor = r.actorUserId ? userMap.get(r.actorUserId) : null;
+        const reason =
+          (typeof payload.reason === 'string' && payload.reason) ||
+          (typeof payload.comments === 'string' && payload.comments) ||
+          (typeof payload.notes === 'string' && payload.notes) ||
+          (typeof payload.verificationNote === 'string' && payload.verificationNote) ||
+          (typeof payload.rejectionReason === 'string' && payload.rejectionReason) ||
+          (typeof payload.waiverReason === 'string' && payload.waiverReason) ||
+          (typeof payload.overrideJustification === 'string' && payload.overrideJustification) ||
+          (typeof payload.revocationReason === 'string' && payload.revocationReason) ||
+          null;
+
+        return {
+          id: r.id,
+          sequenceNo: Number(r.sequenceNo),
+          caseId: resolvedCaseId,
+          caseCode: linkedCase?.caseCode ?? 'Hồ sơ chung',
+          assetName: linkedCase?.assetName ?? '—',
+          entityType: r.entityType,
+          entityId: r.entityId,
+          action: r.action,
+          reason,
+          actorName: actor?.fullName ?? 'Hệ thống tự động',
+          actorEmail: actor?.email ?? '',
+          actorRole: actor?.role ?? 'SYSTEM',
+          payloadJson: payload,
+          recordHash: r.recordHash,
+          createdAt: r.createdAt.toISOString(),
+        };
+      })
+      .filter((item) => {
+        if (item.actorRole === 'ROOT_ADMIN' || item.actorRole === 'SUPER_ADMIN') return false;
+        if (filterCaseId && item.caseId !== filterCaseId) return false;
+        if (!searchLower) return true;
+        const blob = `${item.caseCode} ${item.assetName} ${item.action} ${item.actorName} ${item.reason ?? ''} ${JSON.stringify(item.payloadJson)}`.toLowerCase();
+        return blob.includes(searchLower);
+      });
+
+    const total = mapped.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * pageSize;
+
+    return {
+      items: mapped.slice(start, start + pageSize),
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+      availableCases: cases.map((c) => ({
+        id: c.id,
+        caseCode: c.caseCode,
+        assetName: c.assetName,
+        currentStage: c.currentStage,
+      })),
     };
   }
 }

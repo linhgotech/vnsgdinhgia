@@ -36,7 +36,7 @@ export class GovernanceController {
   @VnsgRoles('DIRECTOR', 'DEPUTY_DIRECTOR', 'SUPER_ADMIN', 'ROOT_ADMIN')
   public async listUsers(@Req() req: VnsgAuthenticatedRequest) {
     const user = req.vnsgUser!;
-    return buildSuccessEnvelope(await this.governanceService.listUsers(user.tenantId));
+    return buildSuccessEnvelope(await this.governanceService.listUsers(user.tenantId, user.role));
   }
 
   @Post('users')

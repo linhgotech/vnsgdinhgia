@@ -21,7 +21,12 @@ export function DragonSplashOverlay() {
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
 
-  const sessionTenantName = useVnsgSessionStore((s) => s.user?.tenantName ?? null);
+  const sessionUser = useVnsgSessionStore((s) => s.user);
+  const isPlatformAdmin =
+    sessionUser?.role === 'ROOT_ADMIN' || sessionUser?.role === 'SUPER_ADMIN';
+  const sessionTenantName = isPlatformAdmin
+    ? 'Quản trị Tổng thể Hệ thống'
+    : sessionUser?.tenantName ?? null;
   const splashOpen = useUiTransitionStore((s) => s.splashOpen);
   const splashKey = useUiTransitionStore((s) => s.splashKey);
   const splashDurationMs = useUiTransitionStore((s) => s.splashDurationMs);
@@ -31,7 +36,9 @@ export function DragonSplashOverlay() {
   const splashWaitForPath = useUiTransitionStore((s) => s.splashWaitForPath);
   const closeSplash = useUiTransitionStore((s) => s.closeSplash);
 
-  const displayedOrgName = splashOrganizationName || sessionTenantName;
+  const displayedOrgName = isPlatformAdmin
+    ? 'Quản trị Tổng thể Hệ thống'
+    : splashOrganizationName || sessionTenantName;
 
   const [progress, setProgress] = useState(0);
   const [barFinished, setBarFinished] = useState(false);
@@ -90,15 +97,20 @@ export function DragonSplashOverlay() {
     <div
       role="status"
       aria-live="polite"
-      className={`fixed inset-0 z-[10000] flex items-center justify-center bg-[#eef2f8]/98 p-6 backdrop-blur-2xl transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[10000] flex items-center justify-center bg-gradient-to-br from-[#fdfbf6] via-[#f1f5fb] to-[#e9eff8] p-6 transition-opacity duration-200 ${
         fadingOut ? 'opacity-0' : 'opacity-100'
       }`}
     >
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(235,190,82,0.34)_0%,rgba(59,123,248,0.12)_48%,transparent_72%)] blur-2xl" />
+      {/* Nền Trống Đồng Đông Sơn sáng trong, rõ nét chuẩn pháp lý */}
+      <div
+        aria-hidden="true"
+        className="vnsg-trong-dong-backdrop-splash pointer-events-none absolute inset-0 z-0 select-none"
+      />
+      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <div className="absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(235,190,82,0.30)_0%,rgba(59,123,248,0.10)_48%,transparent_72%)] blur-2xl" />
       </div>
 
-      <div className="vnsg-glass-shell relative z-10 flex w-full max-w-md flex-col items-center rounded-[32px] px-8 py-10 text-center">
+      <div className="vnsg-glass-shell relative z-10 flex w-full max-w-md flex-col items-center rounded-[32px] bg-white/75 px-8 py-10 text-center">
         {splashNoticeText && (
           <div
             className={`mb-5 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-bold shadow-sm ${

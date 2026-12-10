@@ -1,8 +1,10 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+
 interface SystemProgressBarProps {
   visible: boolean;
-  progress: number;
+  progress?: number;
   label: string;
   sublabel?: string;
 }
@@ -16,8 +18,22 @@ export function SystemProgressBar({
   label,
   sublabel,
 }: SystemProgressBarProps) {
+  const [autoPct, setAutoPct] = useState(24);
+
+  useEffect(() => {
+    if (!visible || progress !== undefined) {
+      setAutoPct(24);
+      return;
+    }
+    setAutoPct(28);
+    const id = window.setInterval(() => {
+      setAutoPct((prev) => (prev >= 92 ? 92 : prev + Math.max(4, Math.round((92 - prev) * 0.25))));
+    }, 180);
+    return () => window.clearInterval(id);
+  }, [visible, progress]);
+
   if (!visible) return null;
-  const clamped = Math.max(4, Math.min(100, Math.round(progress)));
+  const clamped = Math.max(4, Math.min(100, Math.round(progress ?? autoPct)));
 
   return (
     <div

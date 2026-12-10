@@ -62,24 +62,24 @@ export interface AuthTokenPair {
 
 export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
   const isRoot = role === 'ROOT_ADMIN';
-  const isSuper = isRoot || role === 'SUPER_ADMIN';
+  const isPlatformAdmin = isRoot || role === 'SUPER_ADMIN';
   const isOrgLeader = role === 'DIRECTOR' || role === 'DEPUTY_DIRECTOR';
   const labels: Record<VnsgUserRole, { label: string; subtitle: string }> = {
     ROOT_ADMIN: {
       label: 'Quản trị Tối cao (Root Admin)',
-      subtitle: 'Toàn quyền cao nhất: Quản trị Đa tổ chức (Vô hiệu hóa/Xóa), Phân hệ, Nhật ký User & Tổ chức.',
+      subtitle: 'Quản trị tổng thể nền tảng: Thống kê Tổ chức, Nhóm Tài sản, Lưu lượng thực tế, Nhật ký người dùng & sức khỏe hệ thống.',
     },
     SUPER_ADMIN: {
-      label: 'Quản trị Hệ thống Cấp cao',
-      subtitle: 'Giám sát toàn bộ các tổ chức, nhân viên, hồ sơ và có quyền vô hiệu hóa (không có quyền xóa).',
+      label: 'Quản trị viên Hệ thống',
+      subtitle: 'Quản trị tổng thể nền tảng: Thống kê Tổ chức, Nhóm Tài sản, Lưu lượng truy cập thực tế và Nhật ký hoạt động người dùng.',
     },
     DIRECTOR: {
       label: 'Giám đốc Doanh nghiệp TĐG',
-      subtitle: 'Chủ doanh nghiệp: Tạo nhân sự nội bộ theo phân quyền, Ký số Chứng thư Tầng 3 & Giám sát SLA tổ chức.',
+      subtitle: 'Điều hành tổ chức: Quản trị nhân sự, Phê duyệt & Ký số Chứng thư Tầng 3, Giám sát tiến độ SLA toàn bộ hồ sơ.',
     },
     DEPUTY_DIRECTOR: {
       label: 'Phó Giám đốc Doanh nghiệp TĐG',
-      subtitle: 'Ban Giám đốc: Tạo & điều phối nhân sự tổ chức, Phê duyệt & Ký số Chứng thư theo phân quyền.',
+      subtitle: 'Ban Giám đốc: Điều phối nhân sự tổ chức, Phê duyệt & Ký số Chứng thư theo phân quyền.',
     },
     LICENSED_APPRAISER: {
       label: 'Thẩm định viên về giá (Có thẻ BTC)',
@@ -104,18 +104,25 @@ export function buildRolePermissions(role: VnsgUserRole): RolePermissionMatrix {
   };
 
   return {
-    canCreateCase: isSuper || isOrgLeader || ['CLIENT_BANK', 'CS_ADMIN'].includes(role),
+    canCreateCase: !isPlatformAdmin && (isOrgLeader || ['CLIENT_BANK', 'CS_ADMIN'].includes(role)),
     canVerifyChecklist:
-      isSuper || isOrgLeader || ['CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER'].includes(role),
-    canWaiveChecklist: isSuper || isOrgLeader,
-    canSubmitFieldSurvey: isSuper || isOrgLeader || ['APPRAISER_STAFF', 'LICENSED_APPRAISER'].includes(role),
-    canManageComparables: isSuper || isOrgLeader || ['APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER'].includes(role),
-    canEvaluateCalculation: isSuper || isOrgLeader || ['APPRAISER_STAFF', 'LICENSED_APPRAISER'].includes(role),
-    canApproveQaTier2: isSuper || isOrgLeader || ['QC_MANAGER', 'LICENSED_APPRAISER'].includes(role),
-    canIssueCertificate: isSuper || isOrgLeader || role === 'LICENSED_APPRAISER',
-    canManageLicensesAndConflicts: isSuper || isOrgLeader || role === 'QC_MANAGER',
+      !isPlatformAdmin &&
+      (isOrgLeader || ['CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER'].includes(role)),
+    canWaiveChecklist: !isPlatformAdmin && isOrgLeader,
+    canSubmitFieldSurvey:
+      !isPlatformAdmin && (isOrgLeader || ['APPRAISER_STAFF', 'LICENSED_APPRAISER'].includes(role)),
+    canManageComparables:
+      !isPlatformAdmin &&
+      (isOrgLeader || ['APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER'].includes(role)),
+    canEvaluateCalculation:
+      !isPlatformAdmin && (isOrgLeader || ['APPRAISER_STAFF', 'LICENSED_APPRAISER'].includes(role)),
+    canApproveQaTier2:
+      !isPlatformAdmin && (isOrgLeader || ['QC_MANAGER', 'LICENSED_APPRAISER'].includes(role)),
+    canIssueCertificate: !isPlatformAdmin && (isOrgLeader || role === 'LICENSED_APPRAISER'),
+    canManageLicensesAndConflicts:
+      !isPlatformAdmin && (isOrgLeader || role === 'QC_MANAGER'),
     canManageOrgUsers: isRoot || isOrgLeader,
-    canManageAllOrganizations: isRoot || role === 'SUPER_ADMIN',
+    canManageAllOrganizations: isPlatformAdmin,
     canDeleteOrganizations: isRoot,
     canManageRootSystem: isRoot,
     canDisableUsersOnly: !isRoot && (role === 'SUPER_ADMIN' || isOrgLeader),
@@ -823,12 +830,13 @@ export class AuthService {
       throw new VnsgDomainException(HttpStatus.UNAUTHORIZED, 'USER_NOT_FOUND', 'Phiên đăng nhập không hợp lệ.');
     }
     const role = user.role as VnsgUserRole;
+    const isPlatformAdmin = role === 'ROOT_ADMIN' || role === 'SUPER_ADMIN';
     return {
       id: user.id,
       tenantId: user.tenantId,
-      tenantCode: user.tenant.code,
-      tenantName: user.tenant.legalName,
-      tenantTaxCode: user.tenant.taxCode,
+      tenantCode: isPlatformAdmin ? 'SYSTEM-GOV' : user.tenant.code,
+      tenantName: isPlatformAdmin ? 'Quản trị Tổng thể Hệ thống' : user.tenant.legalName,
+      tenantTaxCode: isPlatformAdmin ? undefined : user.tenant.taxCode,
       email: user.email,
       fullName: user.fullName,
       role,
@@ -1057,6 +1065,7 @@ export class AuthService {
       },
     });
 
+    const isPlatformAdmin = user.role === 'ROOT_ADMIN' || user.role === 'SUPER_ADMIN';
     return {
       accessToken,
       refreshToken,
@@ -1064,6 +1073,9 @@ export class AuthService {
       rememberMe,
       user: {
         ...user,
+        tenantCode: isPlatformAdmin ? 'SYSTEM-GOV' : user.tenantCode,
+        tenantName: isPlatformAdmin ? 'Quản trị Tổng thể Hệ thống' : user.tenantName,
+        tenantTaxCode: isPlatformAdmin ? undefined : user.tenantTaxCode,
         permissions: buildRolePermissions(user.role),
       },
     };

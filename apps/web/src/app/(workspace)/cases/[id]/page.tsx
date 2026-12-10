@@ -31,10 +31,16 @@ import {
   FileSpreadsheet,
   Download,
   X,
+  Search,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { SystemProgressBar } from '@/components/ui/system-progress-bar';
+import { IconRefreshButton } from '@/components/ui/icon-refresh-button';
+import {
+  ActionConfirmModal,
+  type ActionConfirmConfig,
+} from '@/components/ui/action-confirm-modal';
 import {
   DataTablePagination,
   usePaginatedList,
@@ -175,6 +181,9 @@ interface AuditChainResult {
     sequenceNo: number;
     entityType: string;
     action: string;
+    actorName?: string;
+    actorRole?: string;
+    reason?: string | null;
     createdAtIso: string;
     prevHash: string;
     recordHash: string;
@@ -304,6 +313,16 @@ function FullValuationCaseWorkspaceInner() {
   const [activeTab, setActiveTab] = useState<'checklist' | 'survey' | 'gis' | 'calc' | 'qa' | 'worm'>('checklist');
   const [selectedDocId, setSelectedDocId] = useState<string>('');
   const [checklistSearch, setChecklistSearch] = useState('');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditFromDate, setAuditFromDate] = useState('');
+  const [auditToDate, setAuditToDate] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Unified Action Confirmation Modal with Reason Textarea (Req 2e)
+  const [confirmState, setConfirmState] = useState<{
+    config: ActionConfirmConfig;
+    onExecute: (reason: string, extraValue: string) => Promise<void>;
+  } | null>(null);
 
   useEffect(() => {
     const requestedTab = searchParams?.get('tab');
@@ -318,10 +337,6 @@ function FullValuationCaseWorkspaceInner() {
       setActiveTab(requestedTab);
     }
   }, [searchParams]);
-
-  // Checklist waiver / reject modal inline inputs
-  const [waiverReason, setWaiverReason] = useState('');
-  const [waiverMfa, setWaiverMfa] = useState('');
 
   // Add Comparable (Stage 4 TT 31)
   const [compTitle, setCompTitle] = useState('');
@@ -367,14 +382,15 @@ function FullValuationCaseWorkspaceInner() {
   const [certMfaTotp, setCertMfaTotp] = useState('');
   const [certMasked, setCertMasked] = useState(true);
 
-  const loadWorkspace = useCallback(async () => {
+  const loadWorkspace = useCallback(async (showRefreshBar = false) => {
     if (!caseId) return;
+    if (showRefreshBar) setRefreshing(true);
     setLoading(true);
     try {
       const [caseRes, licenseRes, chainRes] = await Promise.all([
-        vnsgApiRequest<CaseDetailDto>(`/cases/${caseId}`),
-        vnsgApiRequest<LicenseOption[]>('/governance/licenses').catch(() => []),
-        vnsgApiRequest<AuditChainResult>(`/cases/${caseId}/audit-chain`).catch(() => null),
+        vnsgApiRequest<CaseDetailDto>(`/cases/${caseId}`, { suppressGlobalProgress: true }),
+        vnsgApiRequest<LicenseOption[]>('/governance/licenses', { suppressGlobalProgress: true }).catch(() => []),
+        vnsgApiRequest<AuditChainResult>(`/cases/${caseId}/audit-chain`, { suppressGlobalProgress: true }).catch(() => null),
       ]);
       setDetail(caseRes);
       setLicenses(licenseRes);
@@ -427,6 +443,7 @@ function FullValuationCaseWorkspaceInner() {
       });
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [caseId, selectedDocId, selectedLicenseId, certValidUntil]);
 
@@ -453,9 +470,27 @@ function FullValuationCaseWorkspaceInner() {
     );
   }, [detail, checklistSearch]);
 
+  const filteredAuditRecords = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return (auditChain?.records ?? []).filter((rec) => {
+      const day = rec.createdAtIso.slice(0, 10);
+      if (auditFromDate && day < auditFromDate) return false;
+      if (auditToDate && day > auditToDate) return false;
+      if (
+        q &&
+        !`${rec.action} ${rec.entityType} ${rec.actorName ?? ''} ${rec.reason ?? ''} ${rec.recordHash}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [auditChain, auditSearch, auditFromDate, auditToDate]);
+
   const checklistPagination = usePaginatedList(filteredChecklist, 10);
   const calcPagination = usePaginatedList(detail?.calculationSheets ?? [], 5);
-  const auditPagination = usePaginatedList(auditChain?.records ?? [], 10);
+  const auditPagination = usePaginatedList(filteredAuditRecords, 10);
 
   const blockingMandatory = useMemo(
     () =>
@@ -515,34 +550,105 @@ function FullValuationCaseWorkspaceInner() {
     }
   }
 
-  async function handleChecklistUpdate(itemId: string, status: VnsgChecklistStatus) {
+  async function handleChecklistUpdate(
+    itemId: string,
+    status: VnsgChecklistStatus,
+    reason = '',
+    mfaTotpCode = '',
+  ) {
     await runAction(`cl-${itemId}`, async () => {
       await vnsgApiRequest(`/checklists/${itemId}`, {
         method: 'PATCH',
         body: {
           status,
-          ...(status === 'REJECTED' ? { rejectionReason: 'Tài liệu mờ/chưa đầy đủ thông tin pháp lý — đề nghị bổ sung.' } : {}),
+          ...(status === 'VERIFIED' && reason.trim()
+            ? { verificationNote: reason.trim() }
+            : {}),
+          ...(status === 'REJECTED'
+            ? {
+                rejectionReason:
+                  reason.trim() ||
+                  'Tài liệu chưa đầy đủ thông tin pháp lý — đề nghị bổ sung.',
+              }
+            : {}),
           ...(status === 'WAIVED_BY_DIRECTOR'
             ? {
-                waiverReason: waiverReason.trim(),
-                mfaTotpCode: waiverMfa.trim(),
+                waiverReason: reason.trim(),
+                mfaTotpCode: mfaTotpCode.trim(),
               }
             : {}),
         },
       });
-      setBanner({ type: 'success', text: `Đã cập nhật hạng mục checklist sang ${status} và neo Audit SHA-256.` });
+      setBanner({
+        type: 'success',
+        text: `Đã cập nhật hạng mục checklist sang ${status} và lưu vào Nhật ký Hồ sơ SHA-256.`,
+      });
       await loadWorkspace();
     });
   }
 
-  async function handleAdvanceStage() {
+  function openChecklistActionModal(item: ChecklistItemRow, status: VnsgChecklistStatus) {
+    if (status === 'VERIFIED') {
+      setConfirmState({
+        config: {
+          title: `Xác nhận Duyệt chứng từ ${item.itemCode}?`,
+          description: `Xác nhận hạng mục "${item.itemName}" hợp lệ theo quy chuẩn pháp lý và lưu lịch sử kiểm tra vào Nhật ký Hồ sơ.`,
+          confirmLabel: 'Xác nhận Duyệt',
+          tone: 'approve',
+          reasonLabel: 'Ghi chú kiểm tra / nguyên do duyệt (nếu có)',
+          reasonPlaceholder: 'VD: Đã đối chiếu bản gốc và thông số OCR khớp sổ đỏ...',
+          requireReason: false,
+        },
+        onExecute: async (reason) => {
+          await handleChecklistUpdate(item.id, 'VERIFIED', reason);
+        },
+      });
+    } else if (status === 'REJECTED') {
+      setConfirmState({
+        config: {
+          title: `Xác nhận Từ chối chứng từ ${item.itemCode}?`,
+          description: `Từ chối hạng mục "${item.itemName}" và gửi thông báo yêu cầu bộ phận liên quan cung cấp lại chứng từ hợp lệ.`,
+          confirmLabel: 'Xác nhận Từ chối',
+          tone: 'reject',
+          reasonLabel: 'Nguyên do từ chối chứng từ',
+          reasonPlaceholder: 'Nhập rõ lý do từ chối (VD: Hình ảnh mờ số thửa, thiếu trang phụ lục pháp lý)...',
+          requireReason: true,
+          minReasonLength: 5,
+        },
+        onExecute: async (reason) => {
+          await handleChecklistUpdate(item.id, 'REJECTED', reason);
+        },
+      });
+    } else if (status === 'WAIVED_BY_DIRECTOR') {
+      setConfirmState({
+        config: {
+          title: `Cấp lệnh Miễn trừ Giám đốc cho ${item.itemCode}?`,
+          description: `Miễn trừ tài liệu có điều kiện "${item.itemName}". Yêu cầu ghi rõ nguyên do miễn trừ (≥ 15 ký tự) và xác thực mã MFA 6 số.`,
+          confirmLabel: 'Ký lệnh Miễn trừ',
+          tone: 'warn',
+          reasonLabel: 'Nguyên do miễn trừ pháp lý (≥ 15 ký tự)',
+          reasonPlaceholder: 'Nêu rõ cơ sở pháp lý và cam kết bổ sung tài liệu...',
+          requireReason: true,
+          minReasonLength: 15,
+          extraFieldLabel: 'Mã xác thực MFA TOTP (6 chữ số)',
+          extraFieldPlaceholder: '000000',
+          requireExtraField: true,
+        },
+        onExecute: async (reason, mfa) => {
+          await handleChecklistUpdate(item.id, 'WAIVED_BY_DIRECTOR', reason, mfa);
+        },
+      });
+    }
+  }
+
+  async function handleAdvanceStage(transferNotes = '') {
     if (!nextStage || !detail) return;
     await runAction('advance-stage', async () => {
       await vnsgApiRequest(`/cases/${detail.id}/transition`, {
         method: 'POST',
         body: {
           targetStage: nextStage,
-          notes: `Chuyển bước tự động sang ${STAGE_LABELS[nextStage]}`,
+          notes: transferNotes.trim() || `Chuyển bước sang ${STAGE_LABELS[nextStage]}`,
           ...(overrideJustification.trim().length >= 50
             ? { overrideJustification: overrideJustification.trim() }
             : {}),
@@ -638,11 +744,12 @@ function FullValuationCaseWorkspaceInner() {
     });
   }
 
-  async function handleLockSheet(sheetId: string) {
+  async function handleLockSheet(sheetId: string, justificationNote?: string) {
+    const finalNote = (justificationNote ?? overrideJustification).trim();
     await runAction(`lock-${sheetId}`, async () => {
       await vnsgApiRequest(`/calculations/${sheetId}/lock`, {
         method: 'POST',
-        body: { overrideJustification: overrideJustification.trim() || undefined },
+        body: { overrideJustification: finalNote || undefined },
       });
       setBanner({
         type: 'success',
@@ -667,16 +774,20 @@ function FullValuationCaseWorkspaceInner() {
     });
   }
 
-  async function handleQaTier2(decision: 'APPROVE_TIER2' | 'RETURN_FOR_REVISION') {
+  async function handleQaTier2(decision: 'APPROVE_TIER2' | 'RETURN_FOR_REVISION', reasonInput?: string) {
     if (!detail) return;
+    const finalComment = (reasonInput ?? qaComments).trim();
     await runAction('qa-tier2', async () => {
       await vnsgApiRequest(`/cases/${detail.id}/qa-decision`, {
         method: 'POST',
         body: {
           decision,
           returnToStage: decision === 'RETURN_FOR_REVISION' ? returnStage : undefined,
-          comments: qaComments.trim(),
-          findings: decision === 'RETURN_FOR_REVISION' ? ['Cần rà soát lại thông số và bổ sung hồ sơ'] : [],
+          comments: finalComment,
+          findings:
+            decision === 'RETURN_FOR_REVISION'
+              ? [finalComment || 'Cần rà soát lại thông số và bổ sung hồ sơ']
+              : [],
         },
       });
       setBanner({
@@ -881,11 +992,31 @@ function FullValuationCaseWorkspaceInner() {
               Khảo sát PWA
             </Link>
           )}
+          <IconRefreshButton
+            loading={refreshing || loading}
+            title="Làm mới dữ liệu hồ sơ"
+            onClick={() => void loadWorkspace(true)}
+          />
           {nextStage && (
             <button
               type="button"
               disabled={busyAction === 'advance-stage'}
-              onClick={() => void handleAdvanceStage()}
+              onClick={() =>
+                setConfirmState({
+                  config: {
+                    title: `Chuyển hồ sơ sang ${STAGE_LABELS[nextStage]}?`,
+                    description: `Hệ thống sẽ kiểm tra điều kiện Hard Gate Luật Giá 16/2023 trước khi chuyển bước cho hồ sơ ${detail?.caseCode}.`,
+                    confirmLabel: `Chuyển sang ${STAGE_LABELS[nextStage]}`,
+                    tone: 'approve',
+                    reasonLabel: 'Ghi chú bàn giao bước (nếu có)',
+                    reasonPlaceholder: 'Nhập ghi chú bàn giao cho bộ phận phụ trách bước kế tiếp...',
+                    requireReason: false,
+                  },
+                  onExecute: async (notes) => {
+                    await handleAdvanceStage(notes);
+                  },
+                })
+              }
               className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold disabled:opacity-60"
             >
               {blockingMandatory.length > 0 && detail?.currentStage === 'STAGE_2_CHECKLIST_OCR' ? (
@@ -909,6 +1040,10 @@ function FullValuationCaseWorkspaceInner() {
         </div>
       ) : (
         <div className="space-y-4">
+          <SystemProgressBar
+            visible={refreshing}
+            label="Đang tải lại toàn bộ dữ liệu hồ sơ, bảng tính & nhật ký SHA-256..."
+          />
           {/* 4a. Thanh tiến trình trực quan 7 bước khép kín từ đầu đến khi kết thúc hồ sơ */}
           <div className="no-print vnsg-glass-card space-y-3 rounded-2xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1054,7 +1189,7 @@ function FullValuationCaseWorkspaceInner() {
                   { id: 'gis', label: `TSSS & GIS (${detail.comparableAssets.length}/3)` },
                   { id: 'calc', label: `Bảng tính Decimal (${detail.calculationSheets.length})` },
                   { id: 'qa', label: `QA 3 Tầng & Ký số (${detail.certificates.length})` },
-                  { id: 'worm', label: `WORM & Audit (${auditChain?.totalRecords ?? 0})` },
+                  { id: 'worm', label: `Nhật ký Hồ sơ (${auditChain?.totalRecords ?? 0})` },
                 ].map((tab) => (
                   <button
                     key={tab.id}
@@ -1078,28 +1213,6 @@ function FullValuationCaseWorkspaceInner() {
                 {/* TAB 1: DYNAMIC CHECKLIST & OCR */}
                 {activeTab === 'checklist' && (
                   <div className="space-y-3">
-                    {canWaiveChecklist && (
-                      <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-3 text-xs">
-                        <p className="font-bold text-amber-900">
-                          Thông số Miễn trừ Giám đốc (chỉ áp dụng tài liệu có điều kiện, kèm MFA TOTP):
-                        </p>
-                        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          <input
-                            value={waiverReason}
-                            onChange={(e) => setWaiverReason(e.target.value)}
-                            placeholder="Lý do miễn trừ (≥ 15 ký tự)..."
-                            className="vnsg-glass-input rounded-xl px-3 py-1.5 text-xs sm:col-span-2"
-                          />
-                          <input
-                            value={waiverMfa}
-                            onChange={(e) => setWaiverMfa(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                            placeholder="Mã MFA 6 số"
-                            className="vnsg-glass-input rounded-xl px-3 py-1.5 font-mono text-xs"
-                          />
-                        </div>
-                      </div>
-                    )}
-
                     <SystemProgressBar
                       visible={ocrProgress.visible}
                       progress={ocrProgress.percent}
@@ -1188,7 +1301,7 @@ function FullValuationCaseWorkspaceInner() {
                                 disabled={busyAction === `cl-${item.id}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  void handleChecklistUpdate(item.id, 'VERIFIED');
+                                  openChecklistActionModal(item, 'VERIFIED');
                                 }}
                                 className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
                               >
@@ -1201,7 +1314,7 @@ function FullValuationCaseWorkspaceInner() {
                                 disabled={busyAction === `cl-${item.id}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  void handleChecklistUpdate(item.id, 'REJECTED');
+                                  openChecklistActionModal(item, 'REJECTED');
                                 }}
                                 className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
                               >
@@ -1214,9 +1327,9 @@ function FullValuationCaseWorkspaceInner() {
                                 disabled={busyAction === `cl-${item.id}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  void handleChecklistUpdate(item.id, 'WAIVED_BY_DIRECTOR');
+                                  openChecklistActionModal(item, 'WAIVED_BY_DIRECTOR');
                                 }}
-                                className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-900"
+                                className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
                               >
                                 Miễn trừ GĐ
                               </button>
@@ -1632,7 +1745,29 @@ function FullValuationCaseWorkspaceInner() {
                                     <button
                                       type="button"
                                       disabled={busyAction === `lock-${sheet.id}`}
-                                      onClick={() => void handleLockSheet(sheet.id)}
+                                      onClick={() =>
+                                        setConfirmState({
+                                          config: {
+                                            title: `Xác nhận Chốt Bảng tính v${sheet.versionNo}?`,
+                                            description: `Giá trị kết luận ${Number(sheet.concludedTotalValueVnd).toLocaleString('vi-VN')} VNĐ sẽ được khóa bất biến và kế thừa trực tiếp sang Báo cáo & Chứng thư TT 30.`,
+                                            confirmLabel: 'Xác nhận Chốt bảng tính',
+                                            tone: 'approve',
+                                            reasonLabel:
+                                              alerts.length > 0
+                                                ? 'Giải trình chuyên môn vượt ngưỡng (bắt buộc ≥ 50 ký tự)'
+                                                : 'Ghi chú chốt bảng tính (nếu có)',
+                                            reasonPlaceholder:
+                                              'Nhập giải trình chuyên môn hoặc ghi chú chốt giá trị định giá...',
+                                            requireReason: alerts.length > 0,
+                                            minReasonLength: alerts.length > 0 ? 50 : 0,
+                                            initialReason: overrideJustification,
+                                          },
+                                          onExecute: async (reason) => {
+                                            if (reason) setOverrideJustification(reason);
+                                            await handleLockSheet(sheet.id, reason);
+                                          },
+                                        })
+                                      }
                                       className="vnsg-cobalt-btn inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-xs font-bold"
                                     >
                                       <Lock className="h-3.5 w-3.5" /> Chốt bảng tính này
@@ -1758,7 +1893,25 @@ function FullValuationCaseWorkspaceInner() {
                             <button
                               type="button"
                               disabled={busyAction === 'qa-tier2'}
-                              onClick={() => void handleQaTier2('RETURN_FOR_REVISION')}
+                              onClick={() =>
+                                setConfirmState({
+                                  config: {
+                                    title: `Xác nhận Trả lại hồ sơ về ${STAGE_LABELS[returnStage]}?`,
+                                    description: `Hồ sơ ${detail.caseCode} sẽ được chuyển trả về bước ${STAGE_LABELS[returnStage]} kèm thông báo ngay tới chuyên viên thực hiện.`,
+                                    confirmLabel: 'Xác nhận Trả lại hồ sơ',
+                                    tone: 'reject',
+                                    reasonLabel: 'Nguyên do trả lại & yêu cầu chỉnh sửa',
+                                    reasonPlaceholder: 'Ghi rõ lỗi cần chỉnh sửa (tối thiểu 5 ký tự)...',
+                                    requireReason: true,
+                                    minReasonLength: 5,
+                                    initialReason: qaComments,
+                                  },
+                                  onExecute: async (reason) => {
+                                    setQaComments(reason);
+                                    await handleQaTier2('RETURN_FOR_REVISION', reason);
+                                  },
+                                })
+                              }
                               className="rounded-full bg-rose-100 px-3.5 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-200"
                             >
                               Trả lại hồ sơ
@@ -1767,7 +1920,25 @@ function FullValuationCaseWorkspaceInner() {
                           <button
                             type="button"
                             disabled={busyAction === 'qa-tier2'}
-                            onClick={() => void handleQaTier2('APPROVE_TIER2')}
+                            onClick={() =>
+                              setConfirmState({
+                                config: {
+                                  title: 'Xác nhận Phê duyệt QA Tầng 2?',
+                                  description: `Xác nhận hoàn tất kiểm soát chất lượng độc lập cho hồ sơ ${detail.caseCode} để đủ điều kiện ký số phát hành Chứng thư Tầng 3.`,
+                                  confirmLabel: 'Xác nhận Phê duyệt QA',
+                                  tone: 'approve',
+                                  reasonLabel: 'Nhận xét phê duyệt QA/QC (lưu Nhật ký Hồ sơ)',
+                                  reasonPlaceholder: 'Ghi nhận xét kiểm soát chất lượng (tối thiểu 5 ký tự)...',
+                                  requireReason: true,
+                                  minReasonLength: 5,
+                                  initialReason: qaComments,
+                                },
+                                onExecute: async (reason) => {
+                                  setQaComments(reason);
+                                  await handleQaTier2('APPROVE_TIER2', reason);
+                                },
+                              })
+                            }
                             className="rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                           >
                             Phê duyệt QA Tầng 2
@@ -2014,44 +2185,95 @@ function FullValuationCaseWorkspaceInner() {
                   </div>
                 )}
 
-                {/* TAB 6: WORM 10-YEAR IMMUTABLE AUDIT HASH CHAIN (STAGE 7) */}
+                {/* TAB 6: NHẬT KÝ HỒ SƠ & CHUỖI BĂM WORM 10 NĂM (STAGE 7) */}
                 {activeTab === 'worm' && (
                   <div className="space-y-3">
-                    <div className="rounded-2xl bg-blue-50/80 p-4 text-xs">
-                      <p className="flex items-center gap-1.5 font-extrabold text-[#1d4ed8]">
-                        <ShieldCheck className="h-4 w-4" />
-                        Chuỗi băm Bất biến SHA-256 Audit Chain (Khóa Trigger WORM 10 năm — TT 30/2024)
-                      </p>
-                      <p className="mt-1 text-slate-600">
-                        Mỗi bản ghi nối mật mã trực tiếp vào `prev_hash` của bản ghi liền trước, cấm
-                        tuyệt đối UPDATE/DELETE.
-                      </p>
+                    <div className="flex flex-wrap items-start justify-between gap-2 rounded-2xl bg-blue-50/80 p-4 text-xs">
+                      <div>
+                        <p className="flex items-center gap-1.5 font-extrabold text-[#1d4ed8]">
+                          <ShieldCheck className="h-4 w-4" />
+                          Nhật ký Hồ sơ &amp; Chuỗi băm Bất biến SHA-256 (Lưu trữ WORM 10 năm)
+                        </p>
+                        <p className="mt-1 text-slate-600">
+                          Ghi nhận đầy đủ mọi lượt duyệt, từ chối, miễn trừ, chốt giá trị, ký số và
+                          nguyên do thực hiện của hồ sơ — bất biến theo Thông tư 30/2024/TT-BTC.
+                        </p>
+                      </div>
+                      <IconRefreshButton
+                        loading={refreshing}
+                        title="Làm mới nhật ký hồ sơ"
+                        onClick={() => void loadWorkspace(true)}
+                      />
                     </div>
 
-                    {!auditChain || auditChain.records.length === 0 ? (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                      <div className="relative sm:col-span-2">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          value={auditSearch}
+                          onChange={(e) => setAuditSearch(e.target.value)}
+                          placeholder="Tìm hành động, người thao tác, nguyên do..."
+                          className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
+                        />
+                      </div>
+                      <GlassDatePicker
+                        value={auditFromDate}
+                        onChange={setAuditFromDate}
+                        placeholder="Từ ngày"
+                        ariaLabel="Nhật ký hồ sơ từ ngày"
+                      />
+                      <GlassDatePicker
+                        value={auditToDate}
+                        onChange={setAuditToDate}
+                        placeholder="Đến ngày"
+                        ariaLabel="Nhật ký hồ sơ đến ngày"
+                      />
+                    </div>
+
+                    {auditPagination.pageItems.length === 0 ? (
                       <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60 p-6 text-center text-xs text-slate-500">
-                        Chưa có bản ghi kiểm toán nào cho hồ sơ này.
+                        Chưa có bản ghi nhật ký nào khớp bộ lọc cho hồ sơ này.
                       </div>
                     ) : (
                       <div className="space-y-2">
                         {auditPagination.pageItems.map((rec) => (
                           <div
                             key={rec.recordHash}
-                            className="rounded-2xl border border-white/90 bg-white/85 p-3.5 font-mono text-[11px]"
+                            className="rounded-2xl border border-white/90 bg-white/85 p-3.5 text-xs"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-bold text-[#2f6fed]">
-                                #{rec.sequenceNo} • {rec.action} ({rec.entityType})
-                              </span>
-                              <span className="text-slate-500">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[11px] font-bold text-[#2f6fed]">
+                                  #{rec.sequenceNo} • {rec.action}
+                                </span>
+                                <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                                  {rec.entityType}
+                                </span>
+                              </div>
+                              <span className="font-mono text-[11px] text-slate-500">
                                 {new Date(rec.createdAtIso).toLocaleString('vi-VN')}
                               </span>
                             </div>
-                            <p className="mt-1.5 truncate text-slate-600">
+                            {rec.actorName && (
+                              <p className="mt-1 text-[11px] font-semibold text-slate-800">
+                                Thực hiện bởi: {rec.actorName}{' '}
+                                {rec.actorRole && (
+                                  <span className="font-mono font-normal text-slate-500">
+                                    ({rec.actorRole})
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                            {rec.reason && (
+                              <p className="mt-1.5 rounded-xl bg-amber-50/85 px-3 py-1.5 text-[11px] font-medium text-amber-950">
+                                Nguyên do / Ghi chú: {rec.reason}
+                              </p>
+                            )}
+                            <p className="mt-1.5 truncate font-mono text-[10px] text-slate-500">
                               <Link2 className="mr-1 inline h-3 w-3 text-[#8c672b]" />
                               prev: {rec.prevHash}
                             </p>
-                            <p className="truncate font-bold text-slate-900">
+                            <p className="truncate font-mono text-[10px] font-bold text-slate-700">
                               hash: {rec.recordHash}
                             </p>
                           </div>
@@ -2139,6 +2361,18 @@ function FullValuationCaseWorkspaceInner() {
           </div>
         </div>
       )}
+      <ActionConfirmModal
+        open={Boolean(confirmState)}
+        config={confirmState?.config ?? null}
+        busy={Boolean(busyAction)}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={async (reason, extraValue) => {
+          if (!confirmState) return;
+          const runner = confirmState.onExecute;
+          setConfirmState(null);
+          await runner(reason, extraValue);
+        }}
+      />
     </AppShell>
   );
 }

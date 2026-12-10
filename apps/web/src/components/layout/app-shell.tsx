@@ -20,11 +20,14 @@ import {
   PanelLeftOpen,
   Menu,
   X,
-  Plus,
+  FilePlus2,
   FileSpreadsheet,
   Boxes,
   ClipboardCheck,
   AlertTriangle,
+  Users,
+  ScrollText,
+  History,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { GoldenBellNotifications } from '@/components/ui/golden-bell-notifications';
@@ -43,17 +46,35 @@ interface AppShellProps {
   headerAction?: ReactNode;
 }
 
-const NAV_ITEMS = [
-  { href: '/dashboard', label: 'Tổng quan', icon: LayoutDashboard, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_DASHBOARD' },
-  { href: '/cases', label: 'Hồ sơ Thẩm định', icon: FolderKanban, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_CASES_7STAGE' },
-  { href: '/comparables', label: 'Tài sản so sánh & GIS', icon: MapPinned, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_COMP_GIS' },
-  { href: '/templates', label: 'Thư viện Mẫu biểu', icon: FileSpreadsheet, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: '' },
-  { href: '/asset-groups', label: 'Nhóm Tài sản', icon: Boxes, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: '' },
-  { href: '/certificates', label: 'Chứng thư & Pháp chế', icon: Award, authOnly: true, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_CERT_GOVERNANCE' },
-  { href: '/organizations', label: 'Quản trị Tổ chức', icon: Building2, authOnly: true, rootOnly: false, multiOrgOnly: true, moduleCode: '' },
-  { href: '/root-admin', label: 'Quản trị Root Admin', icon: Crown, authOnly: true, rootOnly: true, multiOrgOnly: false, moduleCode: '' },
-  { href: '/verify', label: 'Tra cứu QR Chứng thư', icon: QrCode, authOnly: false, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_QR_VERIFY' },
-  { href: '/faq', label: 'FAQ & Hỏi đáp', icon: HelpCircle, authOnly: false, rootOnly: false, multiOrgOnly: false, moduleCode: 'MOD_FAQ_PORTAL' },
+interface NavItemSpec {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  scope: 'PUBLIC' | 'ORG_ONLY' | 'ORG_OWNER_ONLY' | 'PLATFORM_ADMIN' | 'ROOT_ONLY';
+  moduleCode?: string;
+}
+
+const NAV_ITEMS: NavItemSpec[] = [
+  // Platform Admin (ROOT_ADMIN & SUPER_ADMIN) — Tách biệt hoàn toàn khỏi nghiệp vụ thẩm định (Req 1b, 1c, 1d)
+  { href: '/dashboard', label: 'Tổng quan Hệ thống', icon: LayoutDashboard, scope: 'PLATFORM_ADMIN' },
+  { href: '/organizations', label: 'Quản trị Tổ chức', icon: Building2, scope: 'PLATFORM_ADMIN' },
+  { href: '/asset-groups', label: 'Quản lý Nhóm Tài sản', icon: Boxes, scope: 'PLATFORM_ADMIN' },
+  { href: '/admin-logs', label: 'Quản trị Log Người dùng', icon: ScrollText, scope: 'PLATFORM_ADMIN' },
+  { href: '/root-admin', label: 'Quản trị Log Hệ thống & Phân hệ', icon: Crown, scope: 'ROOT_ONLY' },
+
+  // Organization Users (Giám đốc, Phó GĐ, QA/QC, TĐV, Chuyên viên, CS, Ngân hàng) — Quy hoạch menu khoa học (Req 2c, 2e, 2f)
+  { href: '/dashboard', label: 'Tổng quan Tổ chức', icon: LayoutDashboard, scope: 'ORG_ONLY', moduleCode: 'MOD_DASHBOARD' },
+  { href: '/cases', label: 'Quản lý Hồ sơ Thẩm định', icon: FolderKanban, scope: 'ORG_ONLY', moduleCode: 'MOD_CASES_7STAGE' },
+  { href: '/comparables', label: 'Tài sản So sánh & GIS', icon: MapPinned, scope: 'ORG_ONLY', moduleCode: 'MOD_COMP_GIS' },
+  { href: '/templates', label: 'Thư viện Mẫu biểu & Chứng thư', icon: FileSpreadsheet, scope: 'ORG_ONLY' },
+  { href: '/asset-groups', label: 'Danh mục Nhóm Tài sản', icon: Boxes, scope: 'ORG_ONLY' },
+  { href: '/certificates', label: 'Chứng thư & Pháp chế', icon: Award, scope: 'ORG_ONLY', moduleCode: 'MOD_CERT_GOVERNANCE' },
+  { href: '/staff', label: 'Nhân sự Tổ chức', icon: Users, scope: 'ORG_OWNER_ONLY' },
+  { href: '/case-logs', label: 'Nhật ký Hồ sơ', icon: History, scope: 'ORG_ONLY' },
+
+  // Cổng tra cứu & Hỏi đáp công khai
+  { href: '/verify', label: 'Tra cứu QR Chứng thư', icon: QrCode, scope: 'PUBLIC', moduleCode: 'MOD_QR_VERIFY' },
+  { href: '/faq', label: 'FAQ & Hỏi đáp', icon: HelpCircle, scope: 'PUBLIC', moduleCode: 'MOD_FAQ_PORTAL' },
 ];
 
 export function AppShell({
@@ -66,14 +87,14 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, hydrated, canCreateCase, isRootAdmin, canManageAllOrganizations } = useRbac();
+  const { user, hydrated, canCreateCase, isRootAdmin, isPlatformAdmin, isOrgOwner } = useRbac();
   const hydrateSession = useVnsgSessionStore((s) => s.hydrateSession);
   const logout = useVnsgSessionStore((s) => s.logout);
   const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
   const splashOpen = useUiTransitionStore((s) => s.splashOpen);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false); // Mặc định mở rộng
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -101,7 +122,6 @@ export function AppShell({
     }
   }, [requireAuth, hydrated, user, router]);
 
-  // Tự động bật Popup Checklist việc cần làm ngay khi vừa đăng nhập vào không gian làm việc (sau khi splash tắt)
   useEffect(() => {
     if (!requireAuth || !hydrated || !user || splashOpen) return;
     if (typeof window === 'undefined') return;
@@ -140,7 +160,7 @@ export function AppShell({
             <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-[#c7932e] to-[#2f6fed]" />
           </div>
           <p className="text-xs font-semibold text-slate-500">
-            Đang xác thực phiên phân quyền Zero-Trust...
+            Đang xác thực phiên làm việc bảo mật...
           </p>
         </div>
       </div>
@@ -148,9 +168,17 @@ export function AppShell({
   }
 
   const visibleNav = NAV_ITEMS.filter((item) => {
-    if (item.rootOnly) return isRootAdmin;
-    if (item.multiOrgOnly) return canManageAllOrganizations;
-    if (item.authOnly && !user) return false;
+    if (item.scope === 'ROOT_ONLY') return isRootAdmin;
+    if (item.scope === 'PLATFORM_ADMIN') return isPlatformAdmin;
+    if (item.scope === 'ORG_OWNER_ONLY') return Boolean(user && !isPlatformAdmin && isOrgOwner);
+    if (item.scope === 'ORG_ONLY') {
+      if (!user || isPlatformAdmin) return false;
+      if (activeModuleCodes && item.moduleCode && !activeModuleCodes.includes(item.moduleCode)) {
+        return false;
+      }
+      return true;
+    }
+    // PUBLIC
     if (!isRootAdmin && activeModuleCodes && item.moduleCode && !activeModuleCodes.includes(item.moduleCode)) {
       return false;
     }
@@ -207,12 +235,13 @@ export function AppShell({
           <nav aria-label="Điều hướng chính" className="w-full flex-1 space-y-1.5">
             {visibleNav.map((item) => {
               const Icon = item.icon;
+              const isRootItem = item.scope === 'ROOT_ONLY';
               const active =
                 pathname === item.href ||
                 (item.href !== '/' && pathname?.startsWith(`${item.href}/`));
               return (
                 <Link
-                  key={item.href}
+                  key={`${item.scope}-${item.href}`}
                   href={item.href}
                   title={item.label}
                   onClick={() => pulseStepTransition()}
@@ -220,10 +249,10 @@ export function AppShell({
                     sidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3.5 py-2.5'
                   } ${
                     active
-                      ? item.rootOnly
+                      ? isRootItem
                         ? 'vnsg-slogan-badge font-extrabold'
                         : 'vnsg-glass-pill font-bold text-[#2f6fed]'
-                      : item.rootOnly
+                      : isRootItem
                         ? 'font-bold text-[#8f6015] hover:bg-amber-50/75'
                         : 'font-medium text-slate-600 hover:bg-white/55 hover:text-slate-900'
                   }`}
@@ -231,13 +260,13 @@ export function AppShell({
                   {active && !sidebarCollapsed && (
                     <span
                       className={`absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full ${
-                        item.rootOnly ? 'bg-[#c58e24]' : 'bg-[#2f6fed]'
+                        isRootItem ? 'bg-[#c58e24]' : 'bg-[#2f6fed]'
                       }`}
                     />
                   )}
                   <Icon
                     className={`h-[18px] w-[18px] shrink-0 ${
-                      item.rootOnly
+                      isRootItem
                         ? 'text-[#c58e24]'
                         : active
                           ? 'text-[#2f6fed]'
@@ -288,7 +317,7 @@ export function AppShell({
                     (item.href !== '/' && pathname?.startsWith(`${item.href}/`));
                   return (
                     <Link
-                      key={item.href}
+                      key={`mob-${item.scope}-${item.href}`}
                       href={item.href}
                       onClick={() => {
                         pulseStepTransition();
@@ -333,7 +362,11 @@ export function AppShell({
                       setSearchQuery(e.target.value);
                       onGlobalSearch(e.target.value);
                     }}
-                    placeholder="Tìm mã hồ sơ, tài sản, khách hàng..."
+                    placeholder={
+                      isPlatformAdmin
+                        ? 'Tìm tổ chức, mã số thuế, nhóm tài sản...'
+                        : 'Tìm mã hồ sơ, tên tài sản, khách hàng...'
+                    }
                     className="vnsg-glass-pill w-full rounded-full py-2 pl-10 pr-4 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2f6fed]/30"
                   />
                 </div>
@@ -351,25 +384,34 @@ export function AppShell({
 
             <div className="flex items-center gap-2">
               {headerAction}
-              {!headerAction && user && canCreateCase && (
+              {/* Nút Khởi tạo Hồ sơ duy nhất trên thanh tiêu đề (chỉ dành cho User Tổ chức có quyền, ẩn với Admin tổng thể) */}
+              {user && canCreateCase && (
                 <Link
                   href="/cases?new=1"
                   onClick={() => pulseStepTransition()}
-                  className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold sm:px-4"
+                  className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-extrabold sm:px-4"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Tạo hồ sơ mới
+                  <FilePlus2 className="h-3.5 w-3.5 stroke-[2.4]" />
+                  Khởi tạo Hồ sơ
                 </Link>
               )}
 
               {user && (
                 <div className="flex items-center gap-2">
-                  {/* 0. Lối tắt Checklist Công việc & Cảnh báo SLA (Đồng bộ Chuông Vàng) */}
+                  {/* 0. Lối tắt Checklist Công việc / Nhật ký Realtime 24h */}
                   <button
                     type="button"
                     onClick={() => setWorkChecklistOpen(true)}
-                    title="Mở nhanh Checklist công việc cần làm & cảnh báo hồ sơ SLA"
-                    aria-label="Mở nhanh Checklist công việc"
+                    title={
+                      isPlatformAdmin
+                        ? 'Mở nhanh Nhật ký Hoạt động Realtime 24h'
+                        : 'Mở nhanh Checklist công việc cần làm & cảnh báo hồ sơ SLA'
+                    }
+                    aria-label={
+                      isPlatformAdmin
+                        ? 'Mở nhanh Nhật ký Hoạt động 24h'
+                        : 'Mở nhanh Checklist công việc'
+                    }
                     className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-emerald-300/90 bg-gradient-to-br from-emerald-50 to-white text-emerald-700 shadow-sm transition hover:scale-105 hover:border-emerald-500"
                   >
                     <ClipboardCheck className="h-4 w-4 stroke-[2.3]" />
@@ -383,11 +425,11 @@ export function AppShell({
                   {/* 1. Chuông Vàng Thông báo */}
                   <GoldenBellNotifications />
 
-                  {/* 2. Icon User nổi bật — Bấm mở form chỉnh sửa thông tin & đổi mật khẩu */}
+                  {/* 2. Icon User nổi bật */}
                   <button
                     type="button"
                     onClick={() => setProfileModalOpen(true)}
-                    title={`Tài khoản: ${user.fullName} (${user.permissions?.roleLabelVi ?? user.role}) — Bấm để sửa thông tin & đổi mật khẩu`}
+                    title={`Tài khoản: ${user.fullName} — Bấm để sửa thông tin & đổi mật khẩu`}
                     aria-label="Chỉnh sửa thông tin tài khoản và đổi mật khẩu"
                     className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#6ea2ff]/80 bg-gradient-to-br from-[#4f88f8] to-[#255ed6] text-white shadow-[0_6px_16px_-6px_rgba(43,104,230,0.7)] transition hover:scale-105 hover:brightness-105"
                   >
@@ -395,7 +437,7 @@ export function AppShell({
                     <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-400" />
                   </button>
 
-                  {/* 3. Icon Logout nổi bật — Mở Popup xác nhận thoát */}
+                  {/* 3. Icon Logout nổi bật */}
                   <button
                     type="button"
                     onClick={() => setLogoutConfirmOpen(true)}
@@ -423,7 +465,7 @@ export function AppShell({
       {/* Modal Chỉnh sửa Thông tin Cá nhân & Đổi Mật khẩu */}
       <UserProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
 
-      {/* Popup Checklist Công việc & Cảnh báo SLA khi login / bấm nút lối tắt */}
+      {/* Popup Checklist Công việc (User Tổ chức) hoặc Nhật ký Realtime 24h (Quản trị Hệ thống) */}
       <WorkChecklistModal
         open={workChecklistOpen}
         onClose={() => setWorkChecklistOpen(false)}
@@ -449,8 +491,9 @@ export function AppShell({
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
                   Bạn có chắc chắn muốn thoát khỏi phiên làm việc của tài khoản{' '}
-                  <strong className="text-slate-900">{user?.fullName}</strong> ({user?.tenantName})?
-                  Phiên đăng nhập sẽ được thu hồi an toàn ngay lập tức.
+                  <strong className="text-slate-900">{user?.fullName}</strong> (
+                  {isPlatformAdmin ? 'Quản trị Tổng thể Hệ thống' : user?.tenantName})? Phiên đăng
+                  nhập sẽ được thu hồi an toàn ngay lập tức.
                 </p>
               </div>
             </div>

@@ -130,7 +130,11 @@ export class ChecklistsService {
       }
     }
 
-    if (dto.status === 'WAIVED_BY_DIRECTOR' || dto.status === 'VERIFIED') {
+    if (
+      dto.status === 'WAIVED_BY_DIRECTOR' ||
+      dto.status === 'VERIFIED' ||
+      dto.status === 'REJECTED'
+    ) {
       await this.shield.appendAuditRecord({
         tenantId,
         entityType: 'CHECKLIST_ITEM',
@@ -140,7 +144,16 @@ export class ChecklistsService {
         payload: {
           caseId: item.caseId,
           itemCode: item.itemCode,
+          itemName: item.itemName,
+          reason:
+            dto.status === 'WAIVED_BY_DIRECTOR'
+              ? dto.waiverReason ?? null
+              : dto.status === 'REJECTED'
+                ? dto.rejectionReason ?? null
+                : dto.verificationNote?.trim() || null,
           waiverReason: dto.waiverReason ?? null,
+          rejectionReason: dto.rejectionReason ?? null,
+          verificationNote: dto.verificationNote?.trim() || null,
         },
       });
     }
@@ -149,8 +162,8 @@ export class ChecklistsService {
       tenantId,
       targetRoles:
         dto.status === 'REJECTED'
-          ? ['CS_ADMIN', 'CLIENT_BANK', 'APPRAISER_STAFF', 'ROOT_ADMIN']
-          : ['APPRAISER_STAFF', 'DIRECTOR', 'ROOT_ADMIN'],
+          ? ['CS_ADMIN', 'CLIENT_BANK', 'APPRAISER_STAFF', 'DIRECTOR']
+          : ['APPRAISER_STAFF', 'DIRECTOR'],
       excludeUserId: actorUserId,
       actorUserId,
       caseId: item.caseId,
@@ -281,7 +294,7 @@ export class ChecklistsService {
 
     await this.notifications?.dispatch({
       tenantId,
-      targetRoles: ['APPRAISER_STAFF', 'QC_MANAGER', 'DIRECTOR', 'ROOT_ADMIN'],
+      targetRoles: ['APPRAISER_STAFF', 'QC_MANAGER', 'DIRECTOR', 'DEPUTY_DIRECTOR'],
       excludeUserId: actorUserId,
       actorUserId,
       caseId: item.caseId,

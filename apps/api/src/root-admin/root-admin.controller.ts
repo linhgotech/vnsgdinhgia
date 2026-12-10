@@ -38,24 +38,85 @@ export class RootAdminController {
   }
 
   // ============================================================================
+  // PLATFORM ANALYTICS, LIVE TRAFFIC & USER LOGS (SUPER_ADMIN & ROOT_ADMIN)
+  // ============================================================================
+
+  @Get('admin/analytics/overview')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
+  public async getPlatformAnalyticsOverview(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Query('tenantId') tenantId?: string,
+    @Query('assetGroupCode') assetGroupCode?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+  ) {
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.rootAdminService.getPlatformAnalyticsOverview(user.role, {
+        tenantId,
+        assetGroupCode,
+        fromDate,
+        toDate,
+      }),
+    );
+  }
+
+  @Get('admin/user-logs')
+  @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
+  @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
+  public async listUserLogs(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Query('tenantId') tenantId?: string,
+    @Query('search') search?: string,
+    @Query('action') action?: string,
+    @Query('actorUserId') actorUserId?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.rootAdminService.listUserLogs(user.role, {
+        tenantId,
+        search,
+        action,
+        actorUserId,
+        fromDate,
+        toDate,
+        page: page ? Number(page) : 1,
+        pageSize: pageSize ? Number(pageSize) : 10,
+      }),
+    );
+  }
+
+  // ============================================================================
   // MULTI-ORGANIZATION MANAGEMENT (SUPER_ADMIN = VIEW + DISABLE | ROOT_ADMIN = ALL + DELETE)
   // ============================================================================
 
   @Get('admin/organizations')
   @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
   @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
-  public async listAllOrganizations() {
-    return buildSuccessEnvelope(await this.rootAdminService.listAllOrganizations());
+  public async listAllOrganizations(@Req() req: VnsgAuthenticatedRequest) {
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(await this.rootAdminService.listAllOrganizations(user.role));
   }
 
   @Get('admin/organizations/:tenantId/overview')
   @UseGuards(VnsgJwtAuthGuard, VnsgRolesGuard)
   @VnsgRoles('SUPER_ADMIN', 'ROOT_ADMIN')
-  public async getOrganizationOverview(@Param('tenantId') tenantId: string) {
+  public async getOrganizationOverview(
+    @Req() req: VnsgAuthenticatedRequest,
+    @Param('tenantId') tenantId: string,
+  ) {
     if (!UUID_REGEX.test(tenantId)) {
       throw new VnsgDomainException(HttpStatus.BAD_REQUEST, 'INVALID_TENANT_ID', 'ID tổ chức không hợp lệ.');
     }
-    return buildSuccessEnvelope(await this.rootAdminService.getOrganizationOverview(tenantId));
+    const user = req.vnsgUser!;
+    return buildSuccessEnvelope(
+      await this.rootAdminService.getOrganizationOverview(tenantId, user.role),
+    );
   }
 
   @Patch('admin/organizations/:tenantId/status')
@@ -111,6 +172,7 @@ export class RootAdminController {
         tenantId,
         userId,
         parsed.data.isActive,
+        parsed.data.reason,
       ),
     );
   }
@@ -213,6 +275,8 @@ export class RootAdminController {
     @Query('entityType') entityType?: string,
     @Query('action') action?: string,
     @Query('actorUserId') actorUserId?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
@@ -225,6 +289,8 @@ export class RootAdminController {
         entityType,
         action,
         actorUserId,
+        fromDate,
+        toDate,
         page: page ? Number(page) : 1,
         pageSize: pageSize ? Number(pageSize) : 10,
       }),

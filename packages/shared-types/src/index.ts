@@ -150,6 +150,7 @@ export const UpdateChecklistItemSchema = z.object({
   fileStorageKey: z.string().max(500).optional(),
   ocrExtractedJson: z.record(z.string(), z.unknown()).optional(),
   ocrConfidenceScore: z.number().min(0).max(1).optional(),
+  verificationNote: z.string().max(1000).optional(),
   rejectionReason: z.string().min(5).max(1000).optional(),
   waiverReason: z.string().min(15).max(1000).optional(),
   mfaTotpCode: z.string().regex(/^\d{6}$/).optional(),

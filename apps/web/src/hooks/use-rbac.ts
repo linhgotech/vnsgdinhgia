@@ -197,6 +197,7 @@ export function useRbac() {
 
   const isRootAdmin = user?.role === 'ROOT_ADMIN';
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isPlatformAdmin = isRootAdmin || isSuperAdmin;
   const isOrgOwner = user?.role === 'DIRECTOR' || user?.role === 'DEPUTY_DIRECTOR';
 
   const hasRole = (...roles: VnsgUserRole[]): boolean => {
@@ -209,33 +210,33 @@ export function useRbac() {
     return roles.includes(user.role);
   };
 
-  const canCreateCase = hasRole('CLIENT_BANK', 'CS_ADMIN', 'DIRECTOR');
-  const canWaiveChecklist = hasRole('DIRECTOR');
-  const canVerifyChecklist = hasRole(
-    'CS_ADMIN',
-    'APPRAISER_STAFF',
-    'QC_MANAGER',
-    'LICENSED_APPRAISER',
-    'DIRECTOR',
-  );
-  const canSubmitFieldSurvey = hasRole('APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR');
-  const canManageComparables = hasRole('APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR');
-  const canEvaluateCalculation = hasRole('APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR');
-  const canManageGovernance = hasRole('QC_MANAGER', 'DIRECTOR');
-  const canManageUsers = hasRole('DIRECTOR');
-  const canCreateOrgUsers = isRootAdmin || isOrgOwner;
+  // ROOT_ADMIN & SUPER_ADMIN quản trị tổng thể hệ thống, KHÔNG tham gia nghiệp vụ thẩm định giá (Req 1d)
+  const canCreateCase = !isPlatformAdmin && hasRole('CLIENT_BANK', 'CS_ADMIN', 'DIRECTOR');
+  const canWaiveChecklist = !isPlatformAdmin && hasRole('DIRECTOR');
+  const canVerifyChecklist =
+    !isPlatformAdmin &&
+    hasRole('CS_ADMIN', 'APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR');
+  const canSubmitFieldSurvey =
+    !isPlatformAdmin && hasRole('APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR');
+  const canManageComparables =
+    !isPlatformAdmin && hasRole('APPRAISER_STAFF', 'QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR');
+  const canEvaluateCalculation =
+    !isPlatformAdmin && hasRole('APPRAISER_STAFF', 'LICENSED_APPRAISER', 'DIRECTOR');
+  const canManageGovernance = !isPlatformAdmin && hasRole('QC_MANAGER', 'DIRECTOR');
+  const canManageUsers = !isPlatformAdmin && hasRole('DIRECTOR');
+  const canCreateOrgUsers = isOrgOwner;
   const canFullCrudUsers = isRootAdmin;
   const canDisableUsersOnly = !isRootAdmin && (isSuperAdmin || isOrgOwner);
-  const canManageAllOrganizations = isRootAdmin || isSuperAdmin;
+  const canManageAllOrganizations = isPlatformAdmin;
   const canDeleteOrganizations = isRootAdmin;
 
   const canApproveTier2 = (assignedAppraiserId?: string | null): boolean => {
-    if (!user) return false;
+    if (!user || isPlatformAdmin) return false;
     if (!hasRole('QC_MANAGER', 'LICENSED_APPRAISER', 'DIRECTOR')) return false;
     return assignedAppraiserId !== user.id;
   };
   const canSignCertificate = (assignedAppraiserId?: string | null): boolean => {
-    if (!user) return false;
+    if (!user || isPlatformAdmin) return false;
     if (!hasRole('LICENSED_APPRAISER', 'DIRECTOR')) return false;
     return assignedAppraiserId !== user.id;
   };
@@ -245,6 +246,7 @@ export function useRbac() {
     hydrated,
     isRootAdmin,
     isSuperAdmin,
+    isPlatformAdmin,
     isOrgOwner,
     hasRole,
     canCreateCase,

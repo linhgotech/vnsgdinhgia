@@ -9,18 +9,19 @@ import {
   type VnsgSlaState,
 } from '@valuos/shared-types';
 import {
-  Plus,
   Clock,
   AlertTriangle,
   CheckCircle2,
   ArrowRight,
   X,
   ShieldAlert,
-  RefreshCw,
+  Search,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
 import { GlassDatePicker } from '@/components/ui/glass-date-picker';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { IconRefreshButton } from '@/components/ui/icon-refresh-button';
+import { SystemProgressBar } from '@/components/ui/system-progress-bar';
 import {
   DataTablePagination,
   usePaginatedList,
@@ -42,6 +43,8 @@ interface KanbanCaseRow {
   mandatoryChecklistProgress: string;
   verifiedComparablesCount: number;
   finalConcludedValueVnd: string | null;
+  valuationDate?: string;
+  createdAt?: string;
 }
 
 const STAGE_TITLES: Record<VnsgCaseStage, string> = {
@@ -78,9 +81,12 @@ function KanbanCasesInner() {
   const [cases, setCases] = useState<KanbanCaseRow[]>([]);
   const [assetGroups, setAssetGroups] = useState<AssetGroupOption[]>(DEFAULT_ASSET_GROUP_OPTIONS);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [assetFilter, setAssetFilter] = useState('ALL');
   const [slaFilter, setSlaFilter] = useState('ALL');
   const [stageFilter, setStageFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [viewMode, setViewMode] = useState<'KANBAN' | 'TABLE'>('KANBAN');
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -99,15 +105,19 @@ function KanbanCasesInner() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  async function loadCases() {
+  async function loadCases(showBar = false) {
+    if (showBar) setRefreshing(true);
     setLoading(true);
     try {
-      const rows = await vnsgApiRequest<KanbanCaseRow[]>('/cases');
+      const rows = await vnsgApiRequest<KanbanCaseRow[]>('/cases', {
+        suppressGlobalProgress: true,
+      });
       setCases(rows);
     } catch {
       setCases([]);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }
 
@@ -133,12 +143,15 @@ function KanbanCasesInner() {
       if (assetFilter !== 'ALL' && c.assetClass !== assetFilter) return false;
       if (slaFilter !== 'ALL' && c.slaState !== slaFilter) return false;
       if (stageFilter !== 'ALL' && c.currentStage !== stageFilter) return false;
+      const day = (c.valuationDate ?? c.createdAt ?? c.slaDeadlineAt).slice(0, 10);
+      if (fromDate && day < fromDate) return false;
+      if (toDate && day > toDate) return false;
       if (q && !`${c.caseCode} ${c.assetName} ${c.clientName}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [cases, assetFilter, slaFilter, stageFilter, searchQuery]);
+  }, [cases, assetFilter, slaFilter, stageFilter, fromDate, toDate, searchQuery]);
 
   const casesPagination = usePaginatedList(visibleCases, 10);
 
@@ -195,110 +208,122 @@ function KanbanCasesInner() {
       requireAuth
       onGlobalSearch={setSearchQuery}
       headerAction={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadCases()}
-            className="vnsg-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold text-slate-700 hover:text-[#2f6fed]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Làm mới
-          </button>
-          {canCreateCase && (
-            <button
-              type="button"
-              onClick={() => {
-                setFormError(null);
-                setShowCreateModal(true);
-              }}
-              className="vnsg-cobalt-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tạo hồ sơ Stage 1
-            </button>
-          )}
-        </div>
+        <IconRefreshButton
+          loading={refreshing || loading}
+          title="Làm mới danh sách hồ sơ 7 giai đoạn"
+          onClick={() => void loadCases(true)}
+        />
       }
     >
       <div className="space-y-4">
+        <SystemProgressBar
+          visible={refreshing}
+          label="Đang đồng bộ danh sách hồ sơ 7 giai đoạn & cảnh báo SLA..."
+        />
+
         {/* Filter Bar */}
-        <div className="vnsg-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-          <div>
-            <h1 className="text-base font-black text-slate-900">
-              Quản lý 7 Giai đoạn Thẩm định giá Tự Động Toàn Trình
-            </h1>
-            <p className="text-xs text-slate-500">
-              Theo dõi SLA Heatmap và cưỡng chế Hard Gates Luật Giá 16/2023 cho từng hồ sơ
-            </p>
+        <div className="vnsg-glass-card space-y-3 rounded-2xl px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-base font-black text-slate-900">
+                Quản lý 7 Giai đoạn Thẩm định giá Tự Động Toàn Trình
+              </h1>
+              <p className="text-xs text-slate-500">
+                Theo dõi tiến độ SLA và kiểm soát Hard Gates chuẩn Luật Giá 16/2023 cho từng bộ hồ sơ
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex rounded-xl bg-white/80 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    pulseStepTransition();
+                    setViewMode('KANBAN');
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 ${
+                    viewMode === 'KANBAN' ? 'bg-[#2f6fed] text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Kanban
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    pulseStepTransition();
+                    setViewMode('TABLE');
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 ${
+                    viewMode === 'TABLE' ? 'bg-[#2f6fed] text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Bảng
+                </button>
+              </div>
+              <IconRefreshButton
+                loading={refreshing || loading}
+                title="Làm mới danh sách hồ sơ"
+                onClick={() => void loadCases(true)}
+              />
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-48">
-              <SearchableSelect
-                ariaLabel="Lọc nhóm tài sản"
-                value={assetFilter}
-                onChange={setAssetFilter}
-                searchPlaceholder="Tìm nhóm tài sản..."
-                options={[
-                  { value: 'ALL', label: `Tất cả ${assetGroups.length} nhóm tài sản` },
-                  ...assetGroups.map((g) => ({
-                    value: g.code,
-                    label: `${g.name} (${g.isSystemCore ? g.legalRef : 'Nhóm riêng'})`,
-                  })),
-                ]}
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm tên hồ sơ, mã, khách hàng..."
+                className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
               />
             </div>
-            <div className="w-44">
-              <SearchableSelect
-                ariaLabel="Lọc giai đoạn"
-                value={stageFilter}
-                onChange={setStageFilter}
-                searchPlaceholder="Tìm giai đoạn..."
-                options={[
-                  { value: 'ALL', label: 'Tất cả 7 giai đoạn' },
-                  ...VNSG_STAGE_ORDER.map((st) => ({ value: st, label: STAGE_TITLES[st] })),
-                ]}
-              />
-            </div>
-            <div className="w-40">
-              <SearchableSelect
-                ariaLabel="Lọc trạng thái SLA"
-                value={slaFilter}
-                onChange={setSlaFilter}
-                searchPlaceholder="Tìm SLA..."
-                options={[
-                  { value: 'ALL', label: 'Mọi mức SLA' },
-                  { value: 'ON_TRACK', label: 'Đúng hạn' },
-                  { value: 'WARNING', label: 'Cảnh báo < 20%' },
-                  { value: 'BREACHED', label: 'Quá hạn SLA' },
-                ]}
-              />
-            </div>
-            <div className="flex rounded-xl bg-white/80 p-0.5 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => {
-                  pulseStepTransition();
-                  setViewMode('KANBAN');
-                }}
-                className={`rounded-lg px-2.5 py-1.5 ${
-                  viewMode === 'KANBAN' ? 'bg-[#2f6fed] text-white' : 'text-slate-600'
-                }`}
-              >
-                Kanban
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  pulseStepTransition();
-                  setViewMode('TABLE');
-                }}
-                className={`rounded-lg px-2.5 py-1.5 ${
-                  viewMode === 'TABLE' ? 'bg-[#2f6fed] text-white' : 'text-slate-600'
-                }`}
-              >
-                Bảng
-              </button>
-            </div>
+            <SearchableSelect
+              ariaLabel="Lọc nhóm tài sản"
+              value={assetFilter}
+              onChange={setAssetFilter}
+              searchPlaceholder="Tìm nhóm tài sản..."
+              options={[
+                { value: 'ALL', label: `Tất cả ${assetGroups.length} nhóm tài sản` },
+                ...assetGroups.map((g) => ({
+                  value: g.code,
+                  label: `${g.name} (${g.isSystemCore ? g.legalRef : 'Nhóm riêng'})`,
+                })),
+              ]}
+            />
+            <SearchableSelect
+              ariaLabel="Lọc giai đoạn"
+              value={stageFilter}
+              onChange={setStageFilter}
+              searchPlaceholder="Tìm giai đoạn..."
+              options={[
+                { value: 'ALL', label: 'Tất cả 7 giai đoạn' },
+                ...VNSG_STAGE_ORDER.map((st) => ({ value: st, label: STAGE_TITLES[st] })),
+              ]}
+            />
+            <SearchableSelect
+              ariaLabel="Lọc trạng thái SLA"
+              value={slaFilter}
+              onChange={setSlaFilter}
+              searchPlaceholder="Tìm SLA..."
+              options={[
+                { value: 'ALL', label: 'Mọi mức SLA' },
+                { value: 'ON_TRACK', label: 'Đúng hạn' },
+                { value: 'WARNING', label: 'Cảnh báo < 20%' },
+                { value: 'BREACHED', label: 'Quá hạn SLA' },
+              ]}
+            />
+            <GlassDatePicker
+              value={fromDate}
+              onChange={setFromDate}
+              placeholder="Từ ngày"
+              ariaLabel="Lọc hồ sơ từ ngày"
+            />
+            <GlassDatePicker
+              value={toDate}
+              onChange={setToDate}
+              placeholder="Đến ngày"
+              ariaLabel="Lọc hồ sơ đến ngày"
+            />
           </div>
         </div>
 

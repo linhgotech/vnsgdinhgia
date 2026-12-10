@@ -13,6 +13,8 @@ import { RootAdminService } from '../src/root-admin/root-admin.service';
 import { validateAndExtractChecklistDocument } from '../src/checklists/document-ocr-validator';
 import { AssetGroupsService } from '../src/asset-groups/asset-groups.service';
 import { TemplatesService } from '../src/templates/templates.service';
+import { NotificationsService } from '../src/notifications/notifications.service';
+import { CasesService } from '../src/cases/cases.service';
 import { GmailMailerService, normalizeSenderAddress } from '../src/auth/gmail-mailer.service';
 import { resetVnsgEnvCache } from '../src/config/env';
 
@@ -123,6 +125,7 @@ describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Veri
       },
       vnsgSecurityEvent: {
         create: jest.fn().mockResolvedValue({ id: 'sec-1' }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       vnsgSecurityRule: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -794,5 +797,125 @@ describe('ĐỊNH GIÁ Tự Động Toàn Trình — Multi-Tenant Auth, Tax Veri
     });
     expect(delivery.channel).toBe('DEV_PREVIEW');
     expect(delivery.devOtpCode).toBe('654321');
+  });
+
+  test('Tách biệt Quản trị Tổng thể (ROOT_ADMIN / SUPER_ADMIN): không thuộc Công ty nào, ẩn tuyệt đối ROOT_ADMIN khỏi SUPER_ADMIN, Log & Thông báo 24h đúng phân quyền', async () => {
+    const validHash = shield.crypto.hashPassword('DinhGiaStrong2026');
+    const rootUserId = '44444444-4444-4444-8444-444444444444';
+    const superUserId = '55555555-5555-4555-8555-555555555555';
+    const orgUserId = '66666666-6666-4666-8666-666666666666';
+
+    // 1. SUPER_ADMIN đăng nhập -> tenantName = Quản trị Tổng thể Hệ thống, không có quyền nghiệp vụ định giá
+    mockPrisma.vnsgUser.findFirst.mockResolvedValueOnce({
+      id: superUserId,
+      tenantId,
+      email: 'super@gmail.com',
+      fullName: 'Quản trị Hệ thống',
+      role: 'SUPER_ADMIN',
+      passwordHash: validHash,
+      mfaEnabled: false,
+      mfaSecretEncrypted: null,
+      isActive: true,
+      tenant: {
+        id: tenantId,
+        code: 'VNSG-DEFAULT',
+        legalName: 'Công ty TNHH Thẩm định giá ĐỊNH GIÁ',
+        taxCode: '0318889999',
+        isActive: true,
+      },
+    });
+    const superLogin = await authService.login(
+      { email: 'super@gmail.com', password: 'DinhGiaStrong2026', rememberMe: false },
+      '10.20.0.1',
+    );
+    expect(superLogin.user.tenantCode).toBe('SYSTEM-GOV');
+    expect(superLogin.user.tenantName).toBe('Quản trị Tổng thể Hệ thống');
+    expect(superLogin.user.permissions.canCreateCase).toBe(false);
+    expect(superLogin.user.permissions.canVerifyChecklist).toBe(false);
+    expect(superLogin.user.permissions.canIssueCertificate).toBe(false);
+    expect(superLogin.user.permissions.dashboardSubtitle).not.toMatch(/root/i);
+
+    // 2. listUserLogs: SUPER_ADMIN tuyệt đối KHÔNG thấy log của ROOT_ADMIN hoặc SYSTEM_MODULE
+    const now = new Date();
+    mockPrisma.vnsgAuditHashChain.findMany.mockResolvedValue([
+      {
+        id: 'log-root',
+        tenantId,
+        sequenceNo: BigInt(3),
+        entityType: 'SYSTEM_MODULE',
+        entityId: 'mod-1',
+        action: 'SYSTEM_MODULE_UPDATED',
+        actorUserId: rootUserId,
+        payloadJson: { moduleCode: 'MOD_CORE' },
+        recordHash: 'hash-root',
+        createdAt: now,
+      },
+      {
+        id: 'log-super',
+        tenantId: tenantBId,
+        sequenceNo: BigInt(2),
+        entityType: 'ORGANIZATION',
+        entityId: tenantBId,
+        action: 'ORGANIZATION_DISABLED',
+        actorUserId: superUserId,
+        payloadJson: { reason: 'Quá hạn thanh toán' },
+        recordHash: 'hash-super',
+        createdAt: now,
+      },
+      {
+        id: 'log-org',
+        tenantId: tenantBId,
+        sequenceNo: BigInt(1),
+        entityType: 'CHECKLIST_ITEM',
+        entityId: 'cl-1',
+        action: 'CHECKLIST_REJECTED',
+        actorUserId: orgUserId,
+        payloadJson: { caseId, reason: 'Ảnh sổ hồng bị mờ góc phải' },
+        recordHash: 'hash-org',
+        createdAt: now,
+      },
+    ]);
+    mockPrisma.vnsgUser.findMany.mockResolvedValue([
+      { id: rootUserId, tenantId, fullName: 'Root Master', email: 'root@gmail.com', role: 'ROOT_ADMIN' },
+      { id: superUserId, tenantId, fullName: 'Admin Tổng thể', email: 'super@gmail.com', role: 'SUPER_ADMIN' },
+      { id: orgUserId, tenantId: tenantBId, fullName: 'Chuyên viên Minh Phát', email: 'nv@gmail.com', role: 'APPRAISER_STAFF' },
+    ]);
+    mockPrisma.vnsgTenant.findMany.mockResolvedValue([
+      { id: tenantBId, code: 'DG-AB12-CD34', legalName: 'Công ty Cổ phần Thẩm định giá Minh Phát', isActive: true },
+    ]);
+
+    const superLogs = await rootAdminService.listUserLogs('SUPER_ADMIN', { page: 1, pageSize: 10 });
+    expect(superLogs.items.some((i) => i.actorRole === 'ROOT_ADMIN')).toBe(false);
+    expect(superLogs.items.some((i) => i.entityType === 'SYSTEM_MODULE')).toBe(false);
+    expect(superLogs.availableUsers.some((u) => u.role === 'ROOT_ADMIN')).toBe(false);
+    expect(superLogs.items.length).toBe(2);
+
+    const rootLogs = await rootAdminService.listUserLogs('ROOT_ADMIN', { page: 1, pageSize: 10 });
+    expect(rootLogs.items.length).toBe(3);
+
+    // 3. NotificationsService 24h feed: SUPER_ADMIN chỉ thấy User Logs (ẩn ROOT_ADMIN), ROOT_ADMIN thấy cả System Logs
+    const notifService = new NotificationsService(mockPrisma as unknown as PrismaService);
+    const superFeed = await notifService.listForUser(tenantId, superUserId, 'SUPER_ADMIN');
+    expect(superFeed.items.some((n) => n.message.includes('Root Master'))).toBe(false);
+    expect(superFeed.items.some((n) => n.source === 'ADMIN_SYSTEM_LOG')).toBe(false);
+    expect(superFeed.items.every((n) => n.source === 'ADMIN_USER_LOG')).toBe(true);
+
+    const rootFeed = await notifService.listForUser(tenantId, rootUserId, 'ROOT_ADMIN');
+    expect(rootFeed.items.some((n) => n.source === 'ADMIN_SYSTEM_LOG' && n.category === 'SYSTEM_LOG_24H')).toBe(true);
+
+    // 4. CasesService.listOrganizationCaseLogs: cô lập đúng Tổ chức B, trích xuất được nguyên do và ẩn tài khoản quản trị hệ thống
+    mockPrisma.vnsgValuationCase.findMany = jest.fn().mockResolvedValue([
+      { id: caseId, caseCode: 'VNSG-2026-0001', assetName: 'Nhà phố Nguyễn Đình Chiểu', assetClass: 'REAL_ESTATE', currentStage: 'STAGE_2_CHECKLIST_OCR' },
+    ]);
+    const casesService = new CasesService(
+      mockPrisma as unknown as PrismaService,
+      shield,
+      {} as never,
+    );
+    const orgCaseLogs = await casesService.listOrganizationCaseLogs(tenantBId, { page: 1, pageSize: 10 });
+    expect(orgCaseLogs.items.length).toBe(1);
+    expect(orgCaseLogs.items[0].caseCode).toBe('VNSG-2026-0001');
+    expect(orgCaseLogs.items[0].reason).toBe('Ảnh sổ hồng bị mờ góc phải');
+    expect(orgCaseLogs.items.every((i) => i.actorRole !== 'ROOT_ADMIN' && i.actorRole !== 'SUPER_ADMIN')).toBe(true);
   });
 });

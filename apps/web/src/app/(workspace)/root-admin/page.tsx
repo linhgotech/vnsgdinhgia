@@ -13,11 +13,21 @@ import {
   Power,
   ShieldAlert,
   Search,
-  RefreshCw,
+  Activity,
+  Database,
+  Cpu,
+  Radio,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
 import { SystemArchitecturePanel } from '@/components/root-admin/system-architecture-panel';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { GlassDatePicker } from '@/components/ui/glass-date-picker';
+import { IconRefreshButton } from '@/components/ui/icon-refresh-button';
+import { SystemProgressBar } from '@/components/ui/system-progress-bar';
+import {
+  ActionConfirmModal,
+  type ActionConfirmConfig,
+} from '@/components/ui/action-confirm-modal';
 import {
   DataTablePagination,
   usePaginatedList,
@@ -59,6 +69,17 @@ interface AuditLogRow {
   createdAt: string;
 }
 
+interface SystemHealthMetrics {
+  dbStatus: string;
+  uptimeSeconds: number;
+  memoryRssMb: number;
+  activeModulesCount: number;
+  totalModulesCount: number;
+  auditEvents24h: number;
+  securityEvents24h: number;
+  activeSessionsCount: number;
+}
+
 interface AuditLogResponse {
   items: AuditLogRow[];
   total: number;
@@ -69,6 +90,7 @@ interface AuditLogResponse {
   availableActions: string[];
   availableTenants: Array<{ id: string; code: string; legalName: string }>;
   availableUsers: Array<{ id: string; fullName: string; email: string; role: string }>;
+  systemHealth?: SystemHealthMetrics;
 }
 
 const MODULE_CATEGORIES: Array<{ value: VnsgModuleCategory; label: string }> = [
@@ -99,8 +121,14 @@ export default function RootAdminConsolePage() {
   const { user, isRootAdmin } = useRbac();
   const pulseStepTransition = useUiTransitionStore((s) => s.pulseStepTransition);
 
-  const [tab, setTab] = useState<'modules' | 'audit' | 'architecture'>('modules');
+  const [tab, setTab] = useState<'modules' | 'audit' | 'architecture'>('audit');
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [pendingModConfirm, setPendingModConfirm] = useState<{
+    kind: 'TOGGLE' | 'DELETE';
+    mod: SystemModuleRow;
+    config: ActionConfirmConfig;
+  } | null>(null);
 
   // ============================================================================
   // TAB 1: SYSTEM MODULES CRUD (ADD / EDIT / DISABLE / DELETE)
@@ -109,6 +137,8 @@ export default function RootAdminConsolePage() {
   const [modSearch, setModSearch] = useState('');
   const [modCategoryFilter, setModCategoryFilter] = useState('ALL');
   const [modStatusFilter, setModStatusFilter] = useState('ALL');
+  const [modFromDate, setModFromDate] = useState('');
+  const [modToDate, setModToDate] = useState('');
   const [editingModId, setEditingModId] = useState<string | null>(null);
   const [modCode, setModCode] = useState('');
   const [modName, setModName] = useState('');
@@ -132,12 +162,14 @@ export default function RootAdminConsolePage() {
     availableTenants: [],
     availableUsers: [],
   });
-  const [auditScopeFilter, setAuditScopeFilter] = useState<'ALL' | 'USER' | 'ORGANIZATION'>('ALL');
+  const [auditScopeFilter, setAuditScopeFilter] = useState<'ALL' | 'USER' | 'ORGANIZATION' | 'SYSTEM'>('ALL');
   const [auditTenantFilter, setAuditTenantFilter] = useState('ALL');
   const [auditActorFilter, setAuditActorFilter] = useState('ALL');
   const [auditSearch, setAuditSearch] = useState('');
   const [auditEntityFilter, setAuditEntityFilter] = useState('ALL');
   const [auditActionFilter, setAuditActionFilter] = useState('ALL');
+  const [auditFromDate, setAuditFromDate] = useState('');
+  const [auditToDate, setAuditToDate] = useState('');
   const [auditPage, setAuditPage] = useState(1);
   const [auditPageSize, setAuditPageSize] = useState<VnsgPageSize>(10);
 
@@ -160,45 +192,53 @@ export default function RootAdminConsolePage() {
     }
   }, [isRootAdmin]);
 
-  const loadAuditLogs = useCallback(async () => {
-    if (!isRootAdmin) return;
-    const qs = new URLSearchParams({
-      page: String(auditPage),
-      pageSize: String(auditPageSize),
-      ...(auditScopeFilter !== 'ALL' ? { logScope: auditScopeFilter } : {}),
-      ...(auditTenantFilter !== 'ALL' ? { tenantId: auditTenantFilter } : {}),
-      ...(auditActorFilter !== 'ALL' ? { actorUserId: auditActorFilter } : {}),
-      ...(auditSearch.trim() ? { search: auditSearch.trim() } : {}),
-      ...(auditEntityFilter !== 'ALL' ? { entityType: auditEntityFilter } : {}),
-      ...(auditActionFilter !== 'ALL' ? { action: auditActionFilter } : {}),
-    });
-    try {
-      const res = await vnsgApiRequest<AuditLogResponse>(`/root-admin/audit-logs?${qs.toString()}`);
-      setAuditData(res);
-    } catch {
-      // ignore transient error
-    }
-  }, [
-    isRootAdmin,
-    auditPage,
-    auditPageSize,
-    auditScopeFilter,
-    auditTenantFilter,
-    auditActorFilter,
-    auditSearch,
-    auditEntityFilter,
-    auditActionFilter,
-  ]);
+  const loadAuditLogs = useCallback(
+    async (showBar = false) => {
+      if (!isRootAdmin) return;
+      if (showBar) setRefreshing(true);
+      const qs = new URLSearchParams({
+        page: String(auditPage),
+        pageSize: String(auditPageSize),
+        ...(auditScopeFilter !== 'ALL' ? { logScope: auditScopeFilter } : {}),
+        ...(auditTenantFilter !== 'ALL' ? { tenantId: auditTenantFilter } : {}),
+        ...(auditActorFilter !== 'ALL' ? { actorUserId: auditActorFilter } : {}),
+        ...(auditSearch.trim() ? { search: auditSearch.trim() } : {}),
+        ...(auditEntityFilter !== 'ALL' ? { entityType: auditEntityFilter } : {}),
+        ...(auditActionFilter !== 'ALL' ? { action: auditActionFilter } : {}),
+        ...(auditFromDate ? { fromDate: auditFromDate } : {}),
+        ...(auditToDate ? { toDate: auditToDate } : {}),
+      });
+      try {
+        const res = await vnsgApiRequest<AuditLogResponse>(`/root-admin/audit-logs?${qs.toString()}`, {
+          suppressGlobalProgress: true,
+        });
+        setAuditData(res);
+      } catch {
+        // ignore transient error
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [
+      isRootAdmin,
+      auditPage,
+      auditPageSize,
+      auditScopeFilter,
+      auditTenantFilter,
+      auditActorFilter,
+      auditSearch,
+      auditEntityFilter,
+      auditActionFilter,
+      auditFromDate,
+      auditToDate,
+    ],
+  );
 
   useEffect(() => {
     if (!user || !isRootAdmin) return;
     void loadModules();
-  }, [user, isRootAdmin, loadModules]);
-
-  useEffect(() => {
-    if (!user || !isRootAdmin || tab !== 'audit') return;
     void loadAuditLogs();
-  }, [user, isRootAdmin, tab, loadAuditLogs]);
+  }, [user, isRootAdmin, loadModules, loadAuditLogs]);
 
   const filteredModules = useMemo(() => {
     const q = modSearch.trim().toLowerCase();
@@ -206,12 +246,15 @@ export default function RootAdminConsolePage() {
       if (modCategoryFilter !== 'ALL' && m.category !== modCategoryFilter) return false;
       if (modStatusFilter === 'ENABLED' && !m.isEnabled) return false;
       if (modStatusFilter === 'DISABLED' && m.isEnabled) return false;
+      const day = m.updatedAt.slice(0, 10);
+      if (modFromDate && day < modFromDate) return false;
+      if (modToDate && day > modToDate) return false;
       if (q && !`${m.moduleCode} ${m.moduleName} ${m.routePath} ${m.description}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [modules, modSearch, modCategoryFilter, modStatusFilter]);
+  }, [modules, modSearch, modCategoryFilter, modStatusFilter, modFromDate, modToDate]);
 
   const modPagination = usePaginatedList(filteredModules, 10);
 
@@ -354,25 +397,97 @@ export default function RootAdminConsolePage() {
   return (
     <AppShell
       requireAuth
-      title="Trung tâm Quản trị Tối cao (Root Admin)"
-      subtitle="Toàn quyền thêm / sửa / xóa / vô hiệu hóa phân hệ nghiệp vụ • Nhật ký thao tác người dùng • Kiến trúc lõi hệ thống"
+      title={isRootAdmin ? 'Quản trị Log Hệ thống, Sức khỏe & Phân hệ' : 'Không có quyền truy cập'}
+      subtitle={
+        isRootAdmin
+          ? 'Giám sát sức khỏe hệ thống thực tế • Nhật ký Hệ thống SHA-256 toàn phần • Quản trị phân hệ nghiệp vụ'
+          : 'Phạm vi truy cập bị hạn chế.'
+      }
+      headerAction={
+        isRootAdmin ? (
+          <IconRefreshButton
+            loading={refreshing}
+            title="Làm mới nhật ký hệ thống & sức khỏe máy chủ"
+            onClick={() => {
+              void loadModules();
+              void loadAuditLogs(true);
+            }}
+          />
+        ) : undefined
+      }
     >
       {!isRootAdmin ? (
         <div className="vnsg-glass-card mx-auto max-w-xl rounded-[28px] p-10 text-center">
           <ShieldAlert className="mx-auto mb-3 h-10 w-10 text-rose-600" />
-          <h2 className="text-lg font-black text-slate-900">Khu vực chỉ dành riêng cho Root Admin</h2>
+          <h2 className="text-lg font-black text-slate-900">Không có quyền truy cập phân hệ này</h2>
           <p className="mt-2 text-xs text-slate-600">
-            Tài khoản hiện tại ({user?.role}) không có quyền truy cập Trung tâm Quản trị Root Admin,
-            Nhật ký thao tác người dùng hoặc Cấu hình phân hệ hệ thống.
+            Tài khoản hiện tại không được phân quyền truy cập tài nguyên hệ thống lõi này.
           </p>
         </div>
       ) : (
         <div className="space-y-5">
+          <SystemProgressBar
+            visible={refreshing}
+            label="Đang đồng bộ Log Hệ thống SHA-256 và chỉ số sức khỏe máy chủ..."
+          />
+
+          {/* Real-time System Health Strip */}
+          {auditData.systemHealth && (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="vnsg-glass-card rounded-2xl border border-emerald-200/80 bg-emerald-50/70 p-3.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800">
+                  <Database className="h-3.5 w-3.5" /> Trạng thái CSDL &amp; API
+                </p>
+                <p className="mt-1 font-mono text-lg font-black text-emerald-700">
+                  {auditData.systemHealth.dbStatus}
+                </p>
+                <p className="text-[10px] font-semibold text-emerald-900/75">
+                  Uptime: {Math.floor(auditData.systemHealth.uptimeSeconds / 3600)}h{' '}
+                  {Math.floor((auditData.systemHealth.uptimeSeconds % 3600) / 60)}m
+                </p>
+              </div>
+              <div className="vnsg-glass-card rounded-2xl p-3.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+                  <Cpu className="h-3.5 w-3.5 text-[#2f6fed]" /> Bộ nhớ tiến trình API
+                </p>
+                <p className="mt-1 font-mono text-lg font-black text-slate-900">
+                  {auditData.systemHealth.memoryRssMb} MB
+                </p>
+                <p className="text-[10px] font-semibold text-slate-500">
+                  Phân hệ bật: {auditData.systemHealth.activeModulesCount}/
+                  {auditData.systemHealth.totalModulesCount}
+                </p>
+              </div>
+              <div className="vnsg-glass-card rounded-2xl p-3.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+                  <Activity className="h-3.5 w-3.5 text-[#c58e24]" /> Sự kiện Hệ thống (24h)
+                </p>
+                <p className="mt-1 font-mono text-lg font-black text-[#8c672b]">
+                  {auditData.systemHealth.auditEvents24h}
+                </p>
+                <p className="text-[10px] font-semibold text-slate-500">
+                  Cảnh báo bảo mật 24h: {auditData.systemHealth.securityEvents24h}
+                </p>
+              </div>
+              <div className="vnsg-glass-card rounded-2xl p-3.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+                  <Radio className="h-3.5 w-3.5 text-emerald-600" /> Phiên truy cập Trực tuyến
+                </p>
+                <p className="mt-1 font-mono text-lg font-black text-[#2f6fed]">
+                  {auditData.systemHealth.activeSessionsCount}
+                </p>
+                <p className="text-[10px] font-semibold text-slate-500">
+                  Đang hoạt động trong 15 phút qua
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Root Admin Top Mode Switcher */}
           <div className="vnsg-glass-card flex flex-wrap gap-2 rounded-2xl p-2">
             {[
+              { id: 'audit', label: `Log Hệ thống & Toàn nền tảng (${auditData.total})`, icon: ScrollText },
               { id: 'modules', label: `Phân hệ Nghiệp vụ (${modules.length})`, icon: Boxes },
-              { id: 'audit', label: `Log Người dùng & Tổ chức (${auditData.total})`, icon: ScrollText },
               { id: 'architecture', label: '7 Giai đoạn • 5 Nhóm TS • VNSG-Shield', icon: Layers },
             ].map((item) => {
               const Icon = item.icon;
@@ -542,6 +657,22 @@ export default function RootAdminConsolePage() {
                       searchPlaceholder="Trạng thái..."
                     />
                   </div>
+                  <div className="w-36">
+                    <GlassDatePicker
+                      value={modFromDate}
+                      onChange={setModFromDate}
+                      placeholder="Từ ngày"
+                      ariaLabel="Lọc phân hệ từ ngày"
+                    />
+                  </div>
+                  <div className="w-36">
+                    <GlassDatePicker
+                      value={modToDate}
+                      onChange={setModToDate}
+                      placeholder="Đến ngày"
+                      ariaLabel="Lọc phân hệ đến ngày"
+                    />
+                  </div>
                 </div>
 
                 <div className="space-y-2.5">
@@ -592,7 +723,24 @@ export default function RootAdminConsolePage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleToggleModule(m)}
+                            onClick={() =>
+                              setPendingModConfirm({
+                                kind: 'TOGGLE',
+                                mod: m,
+                                config: {
+                                  title: m.isEnabled
+                                    ? `Vô hiệu hóa phân hệ ${m.moduleCode}?`
+                                    : `Kích hoạt lại phân hệ ${m.moduleCode}?`,
+                                  description: m.isEnabled
+                                    ? `Phân hệ "${m.moduleName}" (${m.routePath}) sẽ bị vô hiệu hóa trên toàn hệ thống.`
+                                    : `Khôi phục hoạt động phân hệ "${m.moduleName}" (${m.routePath}).`,
+                                  confirmLabel: m.isEnabled ? 'Xác nhận Vô hiệu hóa' : 'Xác nhận Kích hoạt',
+                                  tone: m.isEnabled ? 'warn' : 'approve',
+                                  reasonLabel: 'Ghi chú thay đổi phân hệ (nếu có)',
+                                  requireReason: false,
+                                },
+                              })
+                            }
                             className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${
                               m.isEnabled
                                 ? 'border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
@@ -604,7 +752,21 @@ export default function RootAdminConsolePage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleDeleteModule(m)}
+                            onClick={() =>
+                              setPendingModConfirm({
+                                kind: 'DELETE',
+                                mod: m,
+                                config: {
+                                  title: `Xóa phân hệ ${m.moduleCode}?`,
+                                  description: `Xóa vĩnh viễn phân hệ "${m.moduleName}" (${m.routePath}) khỏi danh mục hệ thống.`,
+                                  confirmLabel: 'Xác nhận Xóa',
+                                  tone: 'reject',
+                                  reasonLabel: 'Nguyên do xóa phân hệ',
+                                  requireReason: true,
+                                  minReasonLength: 5,
+                                },
+                              })
+                            }
                             className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -723,8 +885,9 @@ export default function RootAdminConsolePage() {
                   <div className="flex flex-wrap items-center gap-1.5 rounded-full bg-white/80 p-1">
                     {[
                       { id: 'ALL', label: 'Tất cả Nhật ký' },
-                      { id: 'USER', label: 'Log Người dùng Hệ thống' },
-                      { id: 'ORGANIZATION', label: 'Log các Tổ chức' },
+                      { id: 'SYSTEM', label: 'Log Hệ thống Lõi' },
+                      { id: 'USER', label: 'Log Người dùng' },
+                      { id: 'ORGANIZATION', label: 'Log Tổ chức' },
                     ].map((s) => (
                       <button
                         key={s.id}
@@ -743,17 +906,14 @@ export default function RootAdminConsolePage() {
                       </button>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void loadAuditLogs()}
-                    className="vnsg-glass-pill inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-700 hover:text-[#2f6fed]"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Tải lại
-                  </button>
+                  <IconRefreshButton
+                    loading={refreshing}
+                    title="Làm mới bảng nhật ký hệ thống"
+                    onClick={() => void loadAuditLogs(true)}
+                  />
                 </div>
 
-                <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-7">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     <input
@@ -819,6 +979,24 @@ export default function RootAdminConsolePage() {
                       ...auditData.availableActions.map((a) => ({ value: a, label: a })),
                     ]}
                     searchPlaceholder="Tìm hành động..."
+                  />
+                  <GlassDatePicker
+                    value={auditFromDate}
+                    onChange={(val) => {
+                      setAuditFromDate(val);
+                      setAuditPage(1);
+                    }}
+                    placeholder="Từ ngày"
+                    ariaLabel="Log hệ thống từ ngày"
+                  />
+                  <GlassDatePicker
+                    value={auditToDate}
+                    onChange={(val) => {
+                      setAuditToDate(val);
+                      setAuditPage(1);
+                    }}
+                    placeholder="Đến ngày"
+                    ariaLabel="Log hệ thống đến ngày"
                   />
                 </div>
 
@@ -907,6 +1085,22 @@ export default function RootAdminConsolePage() {
           {tab === 'architecture' && <SystemArchitecturePanel />}
         </div>
       )}
+
+      <ActionConfirmModal
+        open={Boolean(pendingModConfirm)}
+        config={pendingModConfirm?.config ?? null}
+        busy={modBusy}
+        onCancel={() => setPendingModConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingModConfirm) return;
+          if (pendingModConfirm.kind === 'TOGGLE') {
+            await handleToggleModule(pendingModConfirm.mod);
+          } else {
+            await handleDeleteModule(pendingModConfirm.mod);
+          }
+          setPendingModConfirm(null);
+        }}
+      />
     </AppShell>
   );
 }

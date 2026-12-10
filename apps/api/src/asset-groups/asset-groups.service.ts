@@ -229,7 +229,7 @@ export class AssetGroupsService {
       throw new VnsgDomainException(
         HttpStatus.FORBIDDEN,
         'ROOT_ADMIN_REQUIRED',
-        '5 Nhóm Tài sản chuẩn của hệ thống được bảo vệ — chỉ Root Admin mới có quyền chỉnh sửa hoặc xóa.',
+        '5 Nhóm Tài sản chuẩn của hệ thống được khóa bảo vệ mặc định và không thể chỉnh sửa.',
       );
     }
     if (!target.isSystemCore && target.tenantId !== tenantId && !isRoot) {
@@ -283,7 +283,7 @@ export class AssetGroupsService {
       throw new VnsgDomainException(
         HttpStatus.FORBIDDEN,
         'ROOT_ADMIN_REQUIRED',
-        'Không được xóa 5 Nhóm Tài sản chuẩn của hệ thống. Chỉ Root Admin mới có quyền chỉnh sửa hoặc xóa.',
+        'Không thể xóa 5 Nhóm Tài sản chuẩn mặc định của hệ thống.',
       );
     }
     if (!target.isSystemCore && target.tenantId !== tenantId && !isRoot) {

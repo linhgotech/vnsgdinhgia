@@ -20,8 +20,11 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/app-shell';
+import { GlassDatePicker } from '@/components/ui/glass-date-picker';
+import { IconRefreshButton } from '@/components/ui/icon-refresh-button';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { SystemProgressBar } from '@/components/ui/system-progress-bar';
+import { ActionConfirmModal } from '@/components/ui/action-confirm-modal';
 import {
   DataTablePagination,
   usePaginatedList,
@@ -148,6 +151,9 @@ export default function OrgTemplatesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterAssetGroup, setFilterAssetGroup] = useState('ALL');
   const [filterStage, setFilterStage] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
 
   // Upload Template Form State
   const [templateCode, setTemplateCode] = useState('');
@@ -199,7 +205,8 @@ export default function OrgTemplatesPage() {
     setWatermarkText(b.watermarkText);
   }, []);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (showBar = false) => {
+    if (showBar) setRefreshing(true);
     try {
       const [groupsRes, templatesRes, brandingRes] = await Promise.all([
         vnsgApiRequest<AssetGroupOption[]>('/asset-groups', { suppressGlobalProgress: true }),
@@ -215,6 +222,8 @@ export default function OrgTemplatesPage() {
           ? err.message
           : 'Không thể tải thư viện mẫu biểu của tổ chức.',
       );
+    } finally {
+      setRefreshing(false);
     }
   }, [hydrateBrandingForm]);
 
@@ -232,6 +241,9 @@ export default function OrgTemplatesPage() {
       if (filterStage !== 'ALL' && !t.workflowStages.includes(filterStage)) {
         return false;
       }
+      const day = t.updatedAt.slice(0, 10);
+      if (fromDate && day < fromDate) return false;
+      if (toDate && day > toDate) return false;
       if (
         q &&
         !`${t.templateCode} ${t.templateName} ${t.fileName} ${t.notes ?? ''}`
@@ -242,7 +254,7 @@ export default function OrgTemplatesPage() {
       }
       return true;
     });
-  }, [templates, searchQuery, filterAssetGroup, filterStage]);
+  }, [templates, searchQuery, filterAssetGroup, filterStage, fromDate, toDate]);
 
   const pagination = usePaginatedList(filteredTemplates, 10);
 
@@ -505,14 +517,21 @@ export default function OrgTemplatesPage() {
       title="Thư viện Mẫu biểu & Nhận diện Chứng thư Tổ chức"
       subtitle="Quản trị kho biểu mẫu riêng theo Nhóm Tài sản, Bước quy trình S1–S7 và học bố cục Chứng thư chuẩn của từng Doanh nghiệp TĐG"
       onGlobalSearch={setSearchQuery}
+      headerAction={
+        <IconRefreshButton
+          loading={refreshing}
+          title="Làm mới Thư viện Mẫu biểu & Thương hiệu"
+          onClick={() => void loadAll(true)}
+        />
+      }
     >
       <div className="space-y-5">
         {/* In-App Progress Bar */}
         <SystemProgressBar
-          visible={isBusy}
-          progress={busyPercent}
-          label={busyLabel}
-          sublabel={busySubLabel}
+          visible={isBusy || refreshing}
+          progress={isBusy ? busyPercent : undefined}
+          label={isBusy ? busyLabel : 'Đang đồng bộ Thư viện Mẫu biểu & Cấu hình Chứng thư Tổ chức...'}
+          sublabel={isBusy ? busySubLabel : undefined}
         />
 
         {bannerSuccess && (
@@ -792,8 +811,8 @@ export default function OrgTemplatesPage() {
 
             {/* Template List + Search/Filters + Pagination */}
             <div className="vnsg-glass-card rounded-[24px] p-5">
-              <div className="mb-4 flex flex-wrap items-center gap-2.5">
-                <div className="relative min-w-[220px] flex-1">
+              <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+                <div className="relative lg:col-span-2">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     value={searchQuery}
@@ -802,28 +821,36 @@ export default function OrgTemplatesPage() {
                     className="vnsg-glass-input w-full rounded-xl py-2 pl-8 pr-3 text-xs"
                   />
                 </div>
-                <div className="w-52">
-                  <SearchableSelect
-                    value={filterAssetGroup}
-                    onChange={setFilterAssetGroup}
-                    searchPlaceholder="Tìm nhanh nhóm tài sản..."
-                    options={[
-                      { value: 'ALL', label: 'Mọi nhóm tài sản' },
-                      ...assetGroups.map((g) => ({ value: g.code, label: g.name })),
-                    ]}
-                  />
-                </div>
-                <div className="w-52">
-                  <SearchableSelect
-                    value={filterStage}
-                    onChange={setFilterStage}
-                    searchPlaceholder="Tìm nhanh bước quy trình..."
-                    options={[
-                      { value: 'ALL', label: 'Mọi bước quy trình (S1–S7)' },
-                      ...WORKFLOW_STAGE_OPTIONS.map((s) => ({ value: s.code, label: s.label })),
-                    ]}
-                  />
-                </div>
+                <SearchableSelect
+                  value={filterAssetGroup}
+                  onChange={setFilterAssetGroup}
+                  searchPlaceholder="Tìm nhanh nhóm tài sản..."
+                  options={[
+                    { value: 'ALL', label: 'Mọi nhóm tài sản' },
+                    ...assetGroups.map((g) => ({ value: g.code, label: g.name })),
+                  ]}
+                />
+                <SearchableSelect
+                  value={filterStage}
+                  onChange={setFilterStage}
+                  searchPlaceholder="Tìm nhanh bước quy trình..."
+                  options={[
+                    { value: 'ALL', label: 'Mọi bước quy trình (S1–S7)' },
+                    ...WORKFLOW_STAGE_OPTIONS.map((s) => ({ value: s.code, label: s.label })),
+                  ]}
+                />
+                <GlassDatePicker
+                  value={fromDate}
+                  onChange={setFromDate}
+                  placeholder="Từ ngày"
+                  ariaLabel="Lọc mẫu biểu từ ngày"
+                />
+                <GlassDatePicker
+                  value={toDate}
+                  onChange={setToDate}
+                  placeholder="Đến ngày"
+                  ariaLabel="Lọc mẫu biểu đến ngày"
+                />
               </div>
 
               {pagination.pageItems.length === 0 ? (
@@ -1184,7 +1211,7 @@ export default function OrgTemplatesPage() {
                 </button>
               ) : (
                 <p className="rounded-xl bg-slate-100 px-3 py-2 text-[11px] font-semibold text-slate-600">
-                  Chỉ Giám đốc, Phó Giám đốc, Trưởng phòng QC hoặc Root Admin mới có quyền chỉnh sửa nhận diện Chứng thư của tổ chức.
+                  Chỉ Giám đốc, Phó Giám đốc hoặc Trưởng phòng QA/QC mới có quyền chỉnh sửa nhận diện Chứng thư của tổ chức.
                 </p>
               )}
             </form>
@@ -1325,35 +1352,26 @@ export default function OrgTemplatesPage() {
         )}
       </div>
 
-      {/* Delete Template Confirmation Popup */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm">
-          <div className="vnsg-glass-shell w-full max-w-md rounded-[26px] p-6">
-            <h3 className="text-base font-black text-slate-900">Xác nhận xóa Mẫu biểu</h3>
-            <p className="mt-2 text-xs text-slate-600">
-              Bạn có chắc chắn muốn xóa mẫu biểu{' '}
-              <strong className="text-slate-900">{deleteTarget.templateName}</strong> (
-              {deleteTarget.templateCode}) khỏi thư viện của tổ chức không?
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className="vnsg-glass-pill rounded-xl px-4 py-2 text-xs font-bold text-slate-700"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDeleteTemplate()}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700"
-              >
-                Xác nhận xóa
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Delete Template Confirmation Popup with Reason Textarea */}
+      <ActionConfirmModal
+        open={Boolean(deleteTarget)}
+        config={
+          deleteTarget
+            ? {
+                title: `Xác nhận xóa Mẫu biểu ${deleteTarget.templateCode}?`,
+                description: `Mẫu biểu "${deleteTarget.templateName}" sẽ bị gỡ khỏi thư viện của tổ chức.`,
+                confirmLabel: 'Xác nhận xóa',
+                tone: 'reject',
+                reasonLabel: 'Ghi chú nguyên do xóa (nếu có)',
+                requireReason: false,
+              }
+            : null
+        }
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          await handleConfirmDeleteTemplate();
+        }}
+      />
     </AppShell>
   );
 }

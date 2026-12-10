@@ -31,9 +31,13 @@ export class GovernanceService {
     private readonly shield: VnsgShieldService,
   ) {}
 
-  public async listUsers(tenantId: string) {
+  public async listUsers(tenantId: string, actorRole?: VnsgUserRole) {
+    const isRoot = actorRole === 'ROOT_ADMIN';
     return this.prisma.vnsgUser.findMany({
-      where: { tenantId },
+      where: {
+        tenantId,
+        ...(isRoot ? {} : { role: { notIn: ['ROOT_ADMIN', 'SUPER_ADMIN'] } }),
+      },
       select: {
         id: true,
         email: true,
@@ -68,7 +72,7 @@ export class GovernanceService {
       throw new VnsgDomainException(
         HttpStatus.FORBIDDEN,
         'USER_CREATE_FORBIDDEN',
-        'Chỉ Root Admin hoặc Giám đốc / Phó Giám đốc của tổ chức mới được tạo tài khoản nhân sự.',
+        'Chỉ Giám đốc hoặc Phó Giám đốc của tổ chức mới được tạo tài khoản nhân sự.',
       );
     }
 
