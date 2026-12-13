@@ -18,7 +18,7 @@
     "prefix:check": "node scripts/check-vnsg-prefix.mjs"
   },
   "devDependencies": {
-    "turbo": "^2.5.3",
+    "turbo": "^2.11.14",
     "typescript": "^5.8.3",
     "@types/node": "^22.15.3"
   },
